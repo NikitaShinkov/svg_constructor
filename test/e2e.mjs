@@ -382,7 +382,7 @@ try {
 
     // Force the list to overflow so the scrollbar is really there to measure.
     await step('sub_list scrollbar is 4px wide', `(() => {
-        const l = document.getElementById('sub_list');
+        const l = document.getElementById('lists_scroll');
         const prev = l.style.cssText;
         l.style.height = '40px';
         l.style.flex = '0 0 auto';
@@ -563,7 +563,7 @@ try {
 
     // Squeeze the list so that centring a row has somewhere to scroll to.
     await session.evaluate(`(() => {
-        const l = document.getElementById('sub_list');
+        const l = document.getElementById('lists_scroll');
         l.style.height = '120px';
         l.style.flex = '0 0 auto';
     })()`);
@@ -572,7 +572,7 @@ try {
     await step('pointing at the drawing marks the row and centres it', `(() => {
         const hit = document.querySelector('#highlight_front .hl_hit[data-index="3"]');
         hit.dispatchEvent(new MouseEvent('mouseenter'));
-        const list = document.getElementById('sub_list');
+        const list = document.getElementById('lists_scroll');
         const block = document.querySelectorAll('#sub_list .sub_block')[3];
         const lb = block.getBoundingClientRect();
         const ll = list.getBoundingClientRect();
@@ -595,7 +595,7 @@ try {
     })()`, { lit: '', marked: 0 });
 
     await session.evaluate(`(() => {
-        const l = document.getElementById('sub_list');
+        const l = document.getElementById('lists_scroll');
         l.style.height = '';
         l.style.flex = '';
     })()`);
@@ -643,7 +643,7 @@ try {
 
         const before = await session.evaluate(fills);
         const g = await session.evaluate(rowGeometry);
-        const restingHeight = await session.evaluate(`document.getElementById('sub_list').scrollHeight`);
+        const restingHeight = await session.evaluate(`document.getElementById('lists_scroll').scrollHeight`);
 
         // Press on s0 and carry it down past three neighbours.
         await mouse('mousePressed', g.x, g.y);
@@ -660,7 +660,7 @@ try {
             // the place in the list that it would drop into.
             const block = document.querySelector('body > .sub_block.is_dragging');
             const ghost = document.querySelector('#sub_list .sub_block_ghost');
-            const list = document.getElementById('sub_list').getBoundingClientRect();
+            const list = document.getElementById('lists_scroll').getBoundingClientRect();
             const r = block && block.getBoundingClientRect();
             return {
                 lifted: !!block,
@@ -689,7 +689,7 @@ try {
                     return [s.backgroundColor, s.height].join(' ');
                 })(),
                 // A 2px line must not push the rows below it around.
-                contentHeight: document.getElementById('sub_list').scrollHeight,
+                contentHeight: document.getElementById('lists_scroll').scrollHeight,
                 insideList: r ? r.top >= list.top - 1 && r.bottom <= list.bottom + 1 : false,
             };
         })()`);
@@ -747,7 +747,7 @@ try {
         // too short to be sure of a gap under the last row, so the click is
         // aimed at the list itself rather than at a point in it.
         await step('clicking the list outside any row collapses every row', `(() => {
-            document.getElementById('sub_list').click();
+            document.getElementById('lists_scroll').click();
             // The cursor is still resting where the last press left it, and a
             // hovered row is lit in its own right; take it off the rows so what
             // is left is only what being expanded was lighting.
@@ -762,7 +762,7 @@ try {
         // Carrying a row off the bottom of a list too short to show it all has
         // to bring the rest of the list up to meet it.
         await session.evaluate(`(() => {
-            const l = document.getElementById('sub_list');
+            const l = document.getElementById('lists_scroll');
             l.style.height = '110px';
             l.style.flex = '0 0 auto';
         })()`);
@@ -770,12 +770,12 @@ try {
 
         const g3 = await session.evaluate(rowGeometry);
         const listBottom = await session.evaluate(
-            `Math.round(document.getElementById('sub_list').getBoundingClientRect().bottom)`);
+            `Math.round(document.getElementById('lists_scroll').getBoundingClientRect().bottom)`);
         await mouse('mousePressed', g3.x, g3.y);
         for (let y = g3.y + 8; y <= listBottom + 30; y += 10) await mouse('mouseMoved', g3.x, y);
         await sleep(400);   // the edge timer runs on its own once it is armed
         const scrolled = await session.evaluate(`(() => {
-            const list = document.getElementById('sub_list');
+            const list = document.getElementById('lists_scroll');
             const block = document.querySelector('body > .sub_block.is_dragging');
             const r = block.getBoundingClientRect();
             const lr = list.getBoundingClientRect();
@@ -799,7 +799,7 @@ try {
             expected.split('|')[0]);
 
         await session.evaluate(`(() => {
-            const l = document.getElementById('sub_list');
+            const l = document.getElementById('lists_scroll');
             l.style.height = '';
             l.style.flex = '';
         })()`);
@@ -3772,6 +3772,270 @@ try {
         pointer: [...document.querySelectorAll('.hl_cursor')]
             .filter(m => getComputedStyle(m).visibility === 'visible').length,
     }))()`, { open: 0, block: false, pointer: 0 });
+
+    // ---- elements: everything that is not a subject --------------------------
+
+    // A draft with two named subjects and, outside them, a stroked line, a group
+    // holding a styled rect and an unstyled circle, a hidden path, and two
+    // texts - one styled by a class, one not at all.
+    await session.send('Page.navigate', { url: `http://localhost:${appPort}/index.html` });
+    await waitUntil(session, `document.body.dataset.ready === 'true'`);
+    await step('no element list before anything is loaded', `(() => ({
+        head: getComputedStyle(document.getElementById('el_head')).display,
+        list: getComputedStyle(document.getElementById('el_list')).display,
+    }))()`, { head: 'none', list: 'none' });
+    {
+        const doc = await session.send('DOM.getDocument');
+        const { nodeId } = await session.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#file_input' });
+        await session.send('DOM.setFileInputFiles', {
+            nodeId, files: [path.join(root, 'test', 'fixtures', 'elements_ai_draft.svg')],
+        });
+        await waitUntil(session, `document.body.dataset.loaded === 'true'`);
+        await sleep(300);
+    }
+
+    const elLabels = `[...document.querySelectorAll('#el_list .sub_num')].map(e => e.textContent).join(',')`;
+    await step('the subjects are the named groups, the rest are elements', `(() => ({
+        subjects: [...document.querySelectorAll('#sub_list .sub_num')].map(e => e.textContent).join(','),
+        elements: ${elLabels},
+        title: document.querySelector('#el_head .sidebar_title').textContent,
+        headShown: getComputedStyle(document.getElementById('el_head')).display,
+        // One order only, so the list has no sort button.
+        buttons: document.querySelectorAll('#el_head button').length,
+    }))()`, {
+        subjects: 's0,s1',
+        elements: 'g0,g1,g2,t0,t1',
+        title: 'Элементы',
+        headShown: 'flex',
+        buttons: 0,
+    });
+
+    const elementFile = `(() => {
+        const svg = document.querySelector('#preview_svg svg');
+        const style = svg.querySelector('style').textContent;
+        const groups = [...svg.querySelectorAll('[id="background_elem"] > g')];
+        const rule = (c) => (style.match(new RegExp('\\\\.' + c + ' \\\\{([^}]*)\\\\}')) || [])[1] || '';
+        return {
+            classes: groups.map(g => g.getAttribute('class')).join(','),
+            g0: rule('g0'), g1: rule('g1'), g2: rule('g2'), t0: rule('t0'), t1: rule('t1'),
+            // Nothing about paint is left on the elements themselves.
+            inline: groups.flatMap(g => [...g.querySelectorAll('*')])
+                .filter(e => ['style', 'fill', 'stroke', 'stroke-width', 'font-size', 'class']
+                    .some(a => e.hasAttribute(a))).length,
+            markup: groups.map(g => g.innerHTML.trim()).join(' | '),
+            referenced: !!svg.querySelector('[id="layer_s0_background"] use[*|href="#background_elem"]'),
+            hidden: style.includes('ff00ff') || svg.innerHTML.includes('M500,20'),
+        };
+    })()`;
+    await step('every element is a group of its own, its paint in its class', elementFile, {
+        classes: 'g0,g1,g2,t0,t1',
+        g0: 'fill:none;stroke:#0000FF;stroke-width:3',
+        g1: 'fill:#00FF00;stroke:#000000;stroke-width:4',
+        g2: 'fill:#808080;stroke:#808080;stroke-width:2',
+        t0: 'fill:#FF0000;font-family:"Arial";font-size:24px',
+        t1: 'fill:#808080;font-family:"Arial";font-size:32px',
+        inline: 0,
+        markup: '<path d="M20,220h320"></path> | <rect x="400" y="20" width="60" height="40"></rect> | '
+            + '<circle cx="430" cy="120" r="20"></circle> | <text x="20" y="300">Насос 1</text> | '
+            + '<text x="300" y="300">Plain &amp; simple</text>',
+        referenced: true,
+        hidden: false,
+    });
+
+    // Where an element's rectangle is on screen, worked out from the highlight.
+    const elCentre = (i) => `(() => {
+        const r = document.querySelector('#highlight_front .hl_outline[data-el="${i}"]').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`;
+    const elLit = `[...document.querySelectorAll('#highlight_front .hl_outline[data-el]')]
+        .filter(r => getComputedStyle(r).visibility === 'visible').map(r => r.dataset.el).join(',')`;
+    const mouseAt = async (type, at) => session.send('Input.dispatchMouseEvent', {
+        type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left',
+        buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse',
+    });
+    const rowAt = (i) => `(() => {
+        const r = document.querySelectorAll('#el_list .sub_block')[${i}].querySelector('.sub_num').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`;
+
+    await mouseAt('mouseMoved', await session.evaluate(rowAt(1)));
+    await sleep(150);
+    await step('pointing at a row lights its element', `(() => ({
+        lit: ${elLit},
+        subjectsLit: document.querySelectorAll('#highlight_front .hl_outline.is_on:not([data-el])').length,
+    }))()`, { lit: '1', subjectsLit: 0 });
+
+    await mouseAt('mouseMoved', await session.evaluate(elCentre(4)));
+    await sleep(150);
+    await step('pointing at an element lights it and its row', `(() => ({
+        lit: ${elLit},
+        row: [...document.querySelectorAll('#el_list .sub_block.is_hover')].map(b => b.dataset.index).join(','),
+    }))()`, { lit: '4', row: '4' });
+
+    {
+        const at = await session.evaluate(elCentre(1));
+        await mouseAt('mousePressed', at);
+        await mouseAt('mouseReleased', at);
+        await sleep(200);
+    }
+    const openRow = `(() => {
+        const open = document.querySelector('#el_list .sub_block.is_open');
+        return {
+            open: [...document.querySelectorAll('#el_list .sub_block.is_open')].map(b => b.dataset.index).join(','),
+            fields: open ? open.querySelectorAll('textarea').length : 0,
+            labels: open ? open.querySelectorAll('.field_label').length : -1,
+            code: open ? open.querySelector('textarea').value : '',
+            subjectsOpen: document.querySelectorAll('#sub_list .sub_block.is_open').length,
+            clickArea: getComputedStyle(document.getElementById('click_area_settings')).display,
+        };
+    })()`;
+    await step('clicking an element opens its row: the code alone, no caption', openRow, {
+        open: '1', fields: 1, labels: 0,
+        code: '<rect x="400" y="20" width="60" height="40"></rect>',
+        subjectsOpen: 0, clickArea: 'none',
+    });
+    {
+        const at = await session.evaluate(elCentre(1));
+        await mouseAt('mousePressed', at);
+        await mouseAt('mouseReleased', at);
+        await sleep(200);
+    }
+    await step('and clicking it again closes it', `document.querySelectorAll('#el_list .sub_block.is_open').length`, 0);
+
+    // A row opens from the list too, and picking a subject closes it again:
+    // one thing is picked at a time, whichever list it is in.
+    await session.evaluate(`document.querySelectorAll('#el_list .sub_num')[3].click()`);
+    await sleep(100);
+    await session.evaluate(`(() => {
+        const a = document.querySelector('#el_list .sub_block.is_open textarea');
+        a.value = '<text x="20" y="300">Насос 2</text>';
+        a.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    })()`);
+    await sleep(150);
+    await step('typing into a text row rebuilds the file and keeps its name', `(() => ({
+        label: document.querySelectorAll('#el_list .sub_num')[3].textContent,
+        inFile: document.querySelector('#preview_svg [id="background_elem"] g.t0 text').textContent,
+        stillOpen: document.querySelectorAll('#el_list .sub_block.is_open').length,
+    }))()`, { label: 't0', inFile: 'Насос 2', stillOpen: 1 });
+
+    await session.evaluate(`document.querySelector('#sub_list .sub_num').click()`);
+    await sleep(100);
+    await step('picking a subject closes the element row', `(() => ({
+        elements: document.querySelectorAll('#el_list .sub_block.is_open').length,
+        subjects: document.querySelectorAll('#sub_list .sub_block.is_open').length,
+    }))()`, { elements: 0, subjects: 1 });
+    await session.evaluate(`document.querySelector('#sub_list .sub_num').click()`);
+
+    // Carrying rows: a shape row moves among the shapes and takes the number
+    // of the place it lands in; a text row cannot be carried above them.
+    const carry = async (from, rows) => {
+        const at = await session.evaluate(rowAt(from));
+        const h = await session.evaluate(`Math.round(document.querySelectorAll('#el_list .sub_block')[0].getBoundingClientRect().height)`);
+        await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
+        const target = at.y + rows * h + (rows < 0 ? -h / 2 : h / 2);
+        const dir = rows < 0 ? -1 : 1;
+        for (let y = at.y; dir * (target - y) > 0; y += dir * 8) {
+            await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y, button: 'left', buttons: 1, pointerType: 'mouse' });
+        }
+        await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: Math.round(target), button: 'left', buttons: 1, pointerType: 'mouse' });
+        await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: Math.round(target), button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
+        await sleep(300);
+    };
+    const firstCode = `document.querySelector('#preview_svg [id="background_elem"] g.g0').innerHTML.trim()`;
+
+    await carry(2, -2);
+    await step('carrying g2 to the top makes it g0', `(() => ({
+        labels: ${elLabels},
+        g0: ${firstCode},
+    }))()`, {
+        labels: 'g0,g1,g2,t0,t1',
+        g0: '<circle cx="430" cy="120" r="20"></circle>',
+    });
+
+    await carry(4, -4);
+    await step('a text row carried to the top stops under the shapes', `(() => ({
+        labels: ${elLabels},
+        classes: [...document.querySelectorAll('#preview_svg [id="background_elem"] > g')].map(g => g.getAttribute('class')).join(','),
+        t0: document.querySelector('#preview_svg [id="background_elem"] g.t0 text').textContent,
+    }))()`, {
+        labels: 'g0,g1,g2,t0,t1',
+        classes: 'g0,g1,g2,t0,t1',
+        t0: 'Plain & simple',
+    });
+
+    await carry(0, 4);
+    await step('and a shape row carried to the bottom stops above the text', elLabels,
+        'g0,g1,g2,t0,t1');
+    await step('the circle is now the last shape, the line the first', firstCode, '<path d="M20,220h320"></path>');
+
+    // The add and delete buttons work as the subjects' do, within the kind.
+    await session.evaluate(`document.querySelectorAll('#el_list .add_sub_button')[3].click()`);
+    await sleep(100);
+    await step('adding after a text row adds an empty text row, open', `(() => ({
+        labels: ${elLabels},
+        open: [...document.querySelectorAll('#el_list .sub_block.is_open')].map(b => b.dataset.index).join(','),
+    }))()`, { labels: 'g0,g1,g2,t0,t1,t2', open: '4' });
+    await session.evaluate(`document.querySelectorAll('#el_list .delete_sub_button')[4].click()`);
+    await sleep(100);
+    await step('and deleting it takes it away again', elLabels, 'g0,g1,g2,t0,t1');
+
+    // The element list takes what it needs, up to half the panel, and the
+    // elements belong to the drawing: the document holds all of them.
+    await step('the elements follow the subjects in the one scrolling list', `(() => {
+        const scroll = document.getElementById('lists_scroll');
+        const subjects = document.getElementById('sub_list').getBoundingClientRect();
+        const head = document.getElementById('el_head').getBoundingClientRect();
+        const list = document.getElementById('el_list');
+        return {
+            together: list.parentElement === scroll && document.getElementById('sub_list').parentElement === scroll,
+            // The design's 8px between a list and the head after it, no more.
+            gap: Math.round(head.top - subjects.bottom),
+            onlyScroller: [document.getElementById('sub_list'), list]
+                .every(l => getComputedStyle(l).overflowY === 'visible'),
+            scrolls: getComputedStyle(scroll).overflowY,
+        };
+    })()`, { together: true, gap: 8, onlyScroller: true, scrolls: 'auto' });
+
+    // Squeezed, the area scrolls both kinds of row as one: pointing at an
+    // element in the drawing brings its row into the middle of it.
+    await session.evaluate(`(() => {
+        const l = document.getElementById('lists_scroll');
+        l.style.height = '120px'; l.style.flex = '0 0 auto'; l.scrollTop = 0;
+    })()`);
+    await sleep(100);
+    await step('pointing at an element scrolls its row into view', `(() => {
+        document.querySelector('#highlight_front .hl_hit[data-el="4"]').dispatchEvent(new MouseEvent('mouseenter'));
+        const l = document.getElementById('lists_scroll');
+        const r = document.querySelectorAll('#el_list .sub_block')[4].getBoundingClientRect();
+        const lr = l.getBoundingClientRect();
+        const out = { scrolled: l.scrollTop > 0, inView: r.top >= lr.top - 1 && r.bottom <= lr.bottom + 1 };
+        document.querySelector('#highlight_front .hl_hit[data-el="4"]').dispatchEvent(new MouseEvent('mouseleave'));
+        l.style.height = ''; l.style.flex = '';
+        return out;
+    })()`, { scrolled: true, inView: true });
+    await step('the document holds every element', `(() => {
+        const vb = document.querySelector('#preview_svg svg').getAttribute('viewBox').split(' ').map(Number);
+        // The text at x=300 runs past the subjects, which end at 340, and the
+        // rect at 400..460 is outside them altogether.
+        return vb[0] <= 18.5 && vb[0] + vb[2] >= 462;
+    })()`, true);
+
+    // Read back: the file this wrote, opened again, gives the same file.
+    await step('a file with elements reads back as it was written', `(async () => {
+        const [{ restoreDocument }, { buildSvg }] = await Promise.all([
+            import('/js/restore.js'), import('/js/template.js')]);
+        const out = [];
+        for (const objectType of ['dynamic', 'static']) {
+            const { detectSubjects } = await import('/js/detect.js');
+            const text = await (await fetch('/test/fixtures/elements_ai_draft.svg')).text();
+            const d = detectSubjects(text);
+            const built = buildSvg(d.subjects, { objectType }, d.elements);
+            const back = restoreDocument(built);
+            out.push(back.elements.length, back.params.objectType,
+                buildSvg(back.subjects, back.params, back.elements) === built);
+        }
+        return out;
+    })()`, [5, 'dynamic', true, 5, 'static', true]);
 
     if (errors.length) {
         failures++;

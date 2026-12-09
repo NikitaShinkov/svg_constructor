@@ -1,10 +1,12 @@
 // Wiring: upload -> detect -> build -> preview / subject list / download.
 
-import { detectSubjects, parseGeometryFragment } from './detect.js';
+import {
+    detectSubjects, parseGeometryFragment, makeElement, measureElement, ELEMENT_STYLE, TEXT_STYLE,
+} from './detect.js';
 import { restoreDocument } from './restore.js';
 import {
     buildSvg, computeLayout, PARAMS, clickArea, indicatorOffsets, INDICATOR_KEYS,
-    isStatic, alignArea, STATIC_DOC,
+    isStatic, alignArea, STATIC_DOC, elementOrder,
 } from './template.js';
 import { INDICATOR_SIZES } from './indicators.js';
 
@@ -14,6 +16,9 @@ const ui = {
     sidebar: el('sud_sidebloсk'),
     resizeHandle: el('resize_handle'),
     subList: el('sub_list'),
+    elList: el('el_list'),
+    listScroll: el('lists_scroll'),
+    listWrap: document.querySelector('.sub_list_wrap'),
     sort: el('sort_button'),
     preview: el('svg_privew_block'),
     stage: el('preview_stage'),
@@ -66,9 +71,13 @@ const state = {
     // The page opens on an empty s0 so code can be typed in without loading a
     // file first; it is replaced wholesale as soon as a file arrives.
     subjects: [emptySubject()],
+    // Everything in the drawing that is not a subject: the shapes first, then
+    // the text, which is the order they are numbered and written in.
+    elements: [],
     output: '',
     reversed: false,    // which way round the sort button's arrow points
     hover: -1,          // subject the cursor is on, from either side
+    elHover: -1,        // element the cursor is on, from either side
     indicators: [],     // the indicators the arrow keys move; the first has the say
     guide: null,        // {axis, at, subject} of the line a drag landed on, or an alignment used
     // Where a static object is laid. `hover` is the variant the pointer is on,
@@ -104,7 +113,18 @@ function shownLayer() {
 
 /** True once anything has been typed or loaded - what the empty state turns on. */
 function hasContent() {
-    return state.subjects.some((s) => (s.fill || '').trim() || (s.strokeIn || '').trim());
+    return state.subjects.some((s) => (s.fill || '').trim() || (s.strokeIn || '').trim())
+        || state.elements.some((e) => (e.markup || '').trim());
+}
+
+/** The layout the file is built from, elements and all. */
+function layoutNow() {
+    return computeLayout(state.subjects, state.params, state.elements);
+}
+
+/** Shapes before text, each kind keeping its own order. */
+function shapesFirst(elements) {
+    return elements.filter((e) => e.kind !== 'text').concat(elements.filter((e) => e.kind === 'text'));
 }
 
 let errorTimer = null;
@@ -199,7 +219,8 @@ async function load(file, handle) {
         // subject, every border and every indicator where the file has it -
         // and only a drawing from an editor goes through the detection.
         const restored = restoreDocument(text);
-        const subjects = restored ? restored.subjects : detectSubjects(text).subjects;
+        const found = restored || detectSubjects(text);
+        const subjects = found.subjects;
         if (!subjects.length) throw new Error('Не удалось найти субъекты в файле.');
         // The settings are the file's own, so the toolbar shows what it says.
         if (restored) state.params = restored.params;
@@ -207,8 +228,11 @@ async function load(file, handle) {
         state.fileName = file.name;
         state.fileHandle = handle;
         state.subjects = subjects;
+        state.elements = shapesFirst(found.elements || []);
+        state.elements.forEach((e) => { e.isOpen = false; });
         // A fresh file arrives in its own order, so the arrow points down again.
         state.hover = -1;
+        state.elHover = -1;
         state.indicators = [];
         state.undo = null;
         state.reversed = false;
@@ -220,6 +244,7 @@ async function load(file, handle) {
         clearError();
         rebuild();
         renderSubList();
+        renderElList();
         document.body.dataset.loaded = 'true';
     } catch (err) {
         console.error(err);
@@ -231,7 +256,7 @@ async function load(file, handle) {
 
 /** Regenerates the SVG from the current subjects and refreshes the preview. */
 function rebuild() {
-    state.output = buildSvg(state.subjects, state.params);
+    state.output = buildSvg(state.subjects, state.params, state.elements);
     ui.previewSvg.innerHTML = state.output;
     applyPreviewLayers();
     renderHighlights();
@@ -354,7 +379,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * Every subject gets its rectangles once; showing them is a class away.
  */
 function renderHighlights() {
-    const layout = computeLayout(state.subjects, state.params);
+    const layout = layoutNow();
     // The document, which for a static object is the fixed page the drawing
     // was placed into rather than the drawing itself.
     state.docSize = { w: layout.viewW, h: layout.viewH };
@@ -396,17 +421,42 @@ function renderHighlights() {
         drawn.push({ frame, index });
     });
 
-    // Largest first, so a small subject sitting inside a big one stays reachable.
-    drawn.sort((a, b) => b.frame.w * b.frame.h - a.frame.w * a.frame.h);
+    // The elements are lit the same way, on their own rectangles. They carry
+    // data-el rather than data-index, so nothing that reads a subject's number
+    // off the layers can mistake one for a subject.
+    const elementsDrawn = [];
+    state.elements.forEach((element, i) => {
+        const b = (element.markup || '').trim() && element.bbox;
+        if (!b || !(b.w > 0) || !(b.h > 0)) return;
+        const tint = rect('hl_tint', b, -1);
+        const outline = rect('hl_outline', b, -1);
+        for (const r of [tint, outline]) { delete r.dataset.index; r.dataset.el = i; }
+        outline.setAttribute('stroke-width', layout.p.stOutWidth);
+        ui.hlBack.appendChild(tint);
+        ui.hlFront.appendChild(outline);
+        elementsDrawn.push({ box: b, i });
+    });
+
+    // Largest first, so a small subject or element sitting inside a big one
+    // stays reachable - subjects and elements together, since either can sit
+    // on the other.
+    const hits = [];
     for (const { frame, index } of drawn) {
         // Two rectangles, because they part company as soon as a border is
         // moved: a click area pulled inside its subject leaves the shape
         // sticking out, and the subject answers there as much as anywhere.
-        ui.hlFront.appendChild(subjectHit(frame, index));
-        if (frame.base.w > 0 && frame.base.h > 0) {
-            ui.hlFront.appendChild(subjectHit(frame.base, index));
-        }
+        hits.push({
+            area: frame.w * frame.h,
+            make: () => [subjectHit(frame, index)]
+                .concat(frame.base.w > 0 && frame.base.h > 0 ? [subjectHit(frame.base, index)] : []),
+        });
     }
+    for (const { box, i } of elementsDrawn) {
+        hits.push({ area: box.w * box.h, make: () => [elementHit(box, i)] });
+    }
+    hits.sort((a, b) => b.area - a.area);
+    for (const hit of hits) ui.hlFront.append(...hit.make());
+    drawn.sort((a, b) => b.frame.w * b.frame.h - a.frame.w * a.frame.h);
 
     // The pointer is a third as wide as the average subject. It is measured on
     // the subjects themselves, not on their click areas, so moving a border
@@ -552,6 +602,25 @@ function subjectHit(box, index) {
     return r;
 }
 
+/** The rectangle an element is pointed at and picked by. */
+function elementHit(box, i) {
+    const r = document.createElementNS(SVG_NS, 'rect');
+    r.setAttribute('class', 'hl_hit');
+    r.setAttribute('x', box.x);
+    r.setAttribute('y', box.y);
+    r.setAttribute('width', box.w);
+    r.setAttribute('height', box.h);
+    r.dataset.el = i;
+    r.addEventListener('mouseenter', () => setElHover(i, true));
+    r.addEventListener('mouseleave', () => setElHover(-1, false));
+    r.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (edge.justDragged) return;
+        toggleElement(i);
+    });
+    return r;
+}
+
 /**
  * The triangle at the foot of a click area, to the proportions of
  * design/icons/pointer.svg (100 wide, 80 tall, 4 of stroke). Its tip stands a
@@ -634,6 +703,12 @@ function paintHighlights() {
     // one's subject is the selected one, the rest are only lit.
     const withIndicators = new Set(state.indicators.map((p) => p.subject));
     for (const r of ui.stage.querySelectorAll('.hl_tint, .hl_outline')) {
+        // An element is lit while it is pointed at or its row is open.
+        if (r.dataset.el !== undefined) {
+            const i = Number(r.dataset.el);
+            r.classList.toggle('is_on', state.elHover === i || !!(state.elements[i] || {}).isOpen);
+            continue;
+        }
         const index = Number(r.dataset.index);
         const on = state.hover === index || !!(state.subjects[index] || {}).isOpen
             || (!!snap && snap.subject === index) || withIndicators.has(index);
@@ -654,6 +729,9 @@ function paintHighlights() {
     }
     for (const block of ui.subList.children) {
         block.classList.toggle('is_hover', Number(block.dataset.index) === state.hover);
+    }
+    for (const block of ui.elList.children) {
+        block.classList.toggle('is_hover', Number(block.dataset.index) === state.elHover);
     }
 
     // A lit subject offers its borders, so they can be taken hold of without
@@ -713,11 +791,24 @@ function setHover(index, fromPreview) {
     if (fromPreview && index >= 0) centreInList(ui.subList.children[index]);
 }
 
-/** Puts the row as near the middle of the list as its scroll range allows. */
+/** The same for an element, which lights its own row and its own rectangle. */
+function setElHover(index, fromPreview) {
+    if ((drag.active || edge.active) && index >= 0) return;
+    if (state.elHover === index) return;
+    state.elHover = index;
+    paintHighlights();
+    if (fromPreview && index >= 0) centreInList(ui.elList.children[index]);
+}
+
+/**
+ * Puts the row as near the middle of the list as the scroll range allows. Both
+ * kinds of row scroll in the one area, so it is measured against that.
+ */
 function centreInList(block) {
     if (!block) return;
-    const list = ui.subList;
-    const target = block.offsetTop - (list.clientHeight - block.offsetHeight) / 2;
+    const list = ui.listScroll;
+    const offset = block.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    const target = offset - (list.clientHeight - block.offsetHeight) / 2;
     list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, target));
 }
 
@@ -729,7 +820,11 @@ function selectSubject(index) {
     state.indicators = [];
     state.undo = null;
     state.subjects.forEach((s, i) => { s.isOpen = i === index; });
+    // One thing is picked at a time, whichever list it is in.
+    const hadElement = state.elements.some((e) => e.isOpen);
+    state.elements.forEach((e) => { e.isOpen = false; });
     renderSubList();
+    if (hadElement) renderElList();
     paintHighlights();
 }
 
@@ -741,13 +836,36 @@ function toggleSubject(index) {
     else selectSubject(index);
 }
 
+/** Expands one element and closes everything else, subjects included. */
+function selectElement(index) {
+    if (!state.elements[index]) return;
+    state.indicators = [];
+    const hadSubject = state.subjects.some((s) => s.isOpen);
+    state.subjects.forEach((s) => { s.isOpen = false; });
+    state.elements.forEach((e, i) => { e.isOpen = i === index; });
+    if (hadSubject) renderSubList();
+    renderElList();
+    paintHighlights();
+}
+
+function toggleElement(index) {
+    const element = state.elements[index];
+    if (!element) return;
+    if (element.isOpen) collapseAll();
+    else selectElement(index);
+}
+
 /** Nothing is expanded and nothing is lit. */
 function collapseAll() {
     state.indicators = [];
     state.undo = null;
-    if (!state.subjects.some((s) => s.isOpen)) return;
+    const subjects = state.subjects.some((s) => s.isOpen);
+    const elements = state.elements.some((e) => e.isOpen);
+    if (!subjects && !elements) return;
     state.subjects.forEach((s) => { s.isOpen = false; });
-    renderSubList();
+    state.elements.forEach((e) => { e.isOpen = false; });
+    if (subjects) renderSubList();
+    if (elements) renderElList();
     paintHighlights();
 }
 
@@ -761,10 +879,17 @@ ui.preview.addEventListener('click', () => { if (!edge.justDragged) collapseAll(
 // that is taken out of the document cannot report that the pointer left it. The
 // block itself is never replaced, so leaving it is the one reliable way to know
 // that nothing in the drawing is being pointed at.
-ui.preview.addEventListener('mouseleave', () => setHover(-1, false));
-ui.subList.addEventListener('click', (e) => {
-    if (e.target.closest('.sub_block') || drag.justDropped) return;
-    collapseAll();
+ui.preview.addEventListener('mouseleave', () => { setHover(-1, false); setElHover(-1, false); });
+for (const list of [ui.subList, ui.elList, ui.listScroll]) {
+    list.addEventListener('click', (e) => {
+        if (e.target.closest('.sub_block') || drag.justDropped) return;
+        collapseAll();
+    });
+}
+// The two lists do not always fill the panel between them, and the space left
+// under them is empty list as much as the space inside one is.
+ui.listWrap.addEventListener('click', (e) => {
+    if (e.target === ui.listWrap && !drag.justDropped) collapseAll();
 });
 
 // ---------------------------------------------------------------- undo
@@ -942,7 +1067,7 @@ const SNAP_SHARE = 0.03;
  * -1 for a line that belongs to nobody
  */
 function snapTargets(index, side) {
-    const layout = computeLayout(state.subjects, state.params);
+    const layout = layoutNow();
     const mine = layout.frames[index];
     if (!mine || mine.empty) return { anchor: 0, targets: [] };
 
@@ -1288,7 +1413,7 @@ const ALIGN = {
 function alignIndicators(axis, to) {
     const group = state.indicators;
     if (group.length < 2) return;
-    const layout = computeLayout(state.subjects, state.params);
+    const layout = layoutNow();
     const d = layout.p.indicatorDiameter * layout.p.indicatorScale;
     const at = (p) => {
         const f = layout.frames[p.subject];
@@ -1433,7 +1558,7 @@ function renderSubList() {
         block.addEventListener('mouseenter', () => setHover(index, false));
         block.addEventListener('mouseleave', () => setHover(-1, false));
 
-        block.addEventListener('pointerdown', (e) => startRowDrag(e, block));
+        block.addEventListener('pointerdown', (e) => startRowDrag(e, block, ui.subList));
 
         block.append(add, num, fields);
         if (del) block.appendChild(del);
@@ -1446,6 +1571,105 @@ function renderSubList() {
     paintHighlights();
 }
 
+// ---------------------------------------------------------------- element list
+
+/**
+ * The second list: everything in the drawing that is not a subject. Its rows
+ * work the way the subjects' do - they open, they light their element, they
+ * are carried to a new place - but there is only one order, so it has no sort
+ * button, and the text rows stay below the shape rows whatever is carried
+ * where. An open row holds the element's code and nothing else.
+ */
+function renderElList() {
+    ui.elList.textContent = '';
+    ui.listWrap.classList.toggle('has_elements', state.elements.length > 0);
+
+    elementOrder(state.elements).forEach(({ element, label }, index) => {
+        const block = document.createElement('div');
+        block.className = 'sub_block el_block';
+        block.dataset.index = index;
+        block.dataset.kind = element.kind;
+        if (element.isOpen) block.classList.add('is_open');
+
+        const add = iconButton('add_sub_button', 'assets/icons/add_icon.svg', 12, 12, 'Добавить элемент');
+        add.addEventListener('click', (e) => { e.stopPropagation(); addElement(index); });
+
+        const num = document.createElement('div');
+        num.className = 'sub_num';
+        num.textContent = label;
+
+        const fields = document.createElement('div');
+        fields.className = 'text_fields_block';
+        fields.appendChild(elementField(element, index));
+
+        const del = iconButton('delete_sub_button', 'assets/icons/delete_icon.svg', 11, 12, 'Удалить элемент');
+        del.addEventListener('click', (e) => { e.stopPropagation(); removeElement(index); });
+
+        block.addEventListener('click', (e) => {
+            if (e.target.closest('textarea, button')) return;
+            if (drag.justDropped) return;
+            toggleElement(index);
+        });
+        block.addEventListener('mouseenter', () => setElHover(index, false));
+        block.addEventListener('mouseleave', () => setElHover(-1, false));
+        block.addEventListener('pointerdown', (e) => startRowDrag(e, block, ui.elList));
+
+        block.append(add, num, fields, del);
+        ui.elList.appendChild(block);
+    });
+
+    sizeAllFields();
+    paintHighlights();
+}
+
+/** The one field of an element row: its code, with no caption. */
+function elementField(element, index) {
+    const wrap = document.createElement('div');
+    wrap.className = 'text_field';
+
+    const area = document.createElement('textarea');
+    area.rows = 1;
+    area.spellcheck = false;
+    area.value = element.markup || '';
+
+    area.addEventListener('input', () => {
+        autoSize(area);
+        // As with the subjects: what is typed goes into the file as it is, and
+        // is only measured to keep the document round it - a measurement that
+        // fails leaves the last good one standing.
+        element.markup = area.value;
+        const measured = measureElement(area.value, element.style, element.kind);
+        if (measured) {
+            element.bbox = measured.bbox;
+            element.text = measured.text;
+        }
+        rebuild();
+    });
+
+    wrap.appendChild(area);
+    return wrap;
+}
+
+function addElement(index) {
+    const kind = (state.elements[index] || {}).kind || 'shape';
+    const style = kind === 'text' ? { ...TEXT_STYLE } : { ...ELEMENT_STYLE };
+    state.subjects.forEach((s) => { s.isOpen = false; });
+    state.elements.forEach((e) => { e.isOpen = false; });
+    state.elements.splice(index + 1, 0, { ...makeElement(kind, '', style), isOpen: true });
+    state.elHover = -1;
+    state.indicators = [];
+    rebuild();
+    renderSubList();
+    renderElList();
+}
+
+function removeElement(index) {
+    state.elements.splice(index, 1);
+    state.elHover = -1;
+    rebuild();
+    renderElList();
+}
+
 // ---------------------------------------------------------------- reordering
 
 // Rows are reordered by carrying them, not by HTML5 drag-and-drop: a draggable
@@ -1453,6 +1677,7 @@ function renderSubList() {
 // listens for a file being dragged in.
 const drag = {
     active: false,
+    list: null,     // the list it is being carried in
     block: null,    // the row in hand, lifted out of the list
     ghost: null,    // its copy, which holds the place the row would drop into
     startY: 0,      // where the press landed
@@ -1463,11 +1688,21 @@ const drag = {
 const DRAG_THRESHOLD = 4;   // px of travel before a press counts as a drag
 const EDGE_STEP = 8;        // px the list scrolls per tick while the row is at its edge
 
-function startRowDrag(e, block) {
+/**
+ * The rows a row can trade places with: all of a list's rows, except that an
+ * element is carried among elements of its own kind - the text rows are always
+ * the last ones. Subject rows carry no kind, so they all match.
+ */
+function peersOf(block, list) {
+    return [...list.children].filter((r) => r.dataset.kind === block.dataset.kind);
+}
+
+function startRowDrag(e, block, list) {
     if (e.button !== 0 || e.target.closest('textarea, button')) return;
-    if (state.subjects.length < 2) return;
+    if (peersOf(block, list).length < 2) return;
 
     const rect = block.getBoundingClientRect();
+    drag.list = list;
     drag.block = block;
     drag.startY = e.clientY;
     drag.lastY = e.clientY;
@@ -1506,7 +1741,8 @@ function startRowDrag(e, block) {
         // The pointerup is followed by a click, which must not toggle the row.
         drag.justDropped = true;
         setTimeout(() => { drag.justDropped = false; }, 0);
-        commitRowOrder();
+        if (list === ui.elList) commitElementOrder();
+        else commitRowOrder();
     };
 
     window.addEventListener('pointermove', onMove);
@@ -1549,8 +1785,9 @@ function liftRow(rect) {
  */
 function dragRow() {
     const ghost = drag.ghost;
-    const list = ui.subList;
-    const listRect = list.getBoundingClientRect();
+    const list = drag.list;
+    // What is on screen is the scrolling area, not the list of rows inside it.
+    const listRect = ui.listScroll.getBoundingClientRect();
     // A row loses its top border once it is no longer the first, so the height
     // is read afresh rather than remembered from the press.
     const height = ghost.getBoundingClientRect().height;
@@ -1565,7 +1802,10 @@ function dragRow() {
     // what keeps the answer the same whichever side of them it is on - compare
     // against where they actually are and the row has to travel a whole row
     // past a neighbour before they trade places.
-    const rows = [...list.children];
+    //
+    // Only the row's peers are places it can go, so past the last of them is
+    // the end of its own kind rather than the end of the list.
+    const rows = peersOf(ghost, list);
     const gap = rows.indexOf(ghost);
     let before = null;
     for (let i = 0; i < rows.length && !before; i++) {
@@ -1573,7 +1813,8 @@ function dragRow() {
         const r = rows[i].getBoundingClientRect();
         if (middle < r.top + r.height / 2 - (i > gap ? height : 0)) before = rows[i];
     }
-    if (before !== ghost.nextElementSibling) list.insertBefore(ghost, before);
+    if (!before) before = rows[rows.length - 1].nextElementSibling;
+    if (before !== ghost.nextElementSibling && before !== ghost) list.insertBefore(ghost, before);
     markDropGap();
 
     // What is drawn stays inside the list, so the row never leaves the view.
@@ -1585,7 +1826,9 @@ function dragRow() {
 
 /** Draws the gap the row would drop into on the two rows framing it. */
 function markDropGap() {
-    for (const b of ui.subList.children) b.classList.remove('is_drop_above', 'is_drop_below');
+    for (const b of document.querySelectorAll('.is_drop_above, .is_drop_below')) {
+        b.classList.remove('is_drop_above', 'is_drop_below');
+    }
     if (!drag.ghost) return;
     const above = drag.ghost.previousElementSibling;
     const below = drag.ghost.nextElementSibling;
@@ -1601,11 +1844,12 @@ function followEdge(wantedTop, height, listRect) {
         : (wantedTop + height > listRect.bottom ? 1 : 0);
     if (!dir) { stopEdge(); return; }
     if (edgeTimer) return;
+    const list = ui.listScroll;
     edgeTimer = setInterval(() => {
-        const before = ui.subList.scrollTop;
-        ui.subList.scrollTop += dir * EDGE_STEP;
+        const before = list.scrollTop;
+        list.scrollTop += dir * EDGE_STEP;
         // At either end of the list there is nowhere left to go.
-        if (ui.subList.scrollTop === before) { stopEdge(); return; }
+        if (list.scrollTop === before || !drag.ghost) { stopEdge(); return; }
         dragRow();
     }, 16);
 }
@@ -1625,6 +1869,16 @@ function commitRowOrder() {
     state.undo = null;
     rebuild();
     renderSubList();
+}
+
+/** The same for the elements, whose numbers are where they stand in the list. */
+function commitElementOrder() {
+    const order = [...ui.elList.children].map((b) => Number(b.dataset.index));
+    if (!order.some((from, to) => from !== to)) return;
+    state.elements = shapesFirst(order.map((from) => state.elements[from]));
+    state.elHover = -1;
+    rebuild();
+    renderElList();
 }
 
 function iconButton(className, src, w, h, title) {
@@ -1683,21 +1937,26 @@ function autoSize(area) {
 
 function sizeAllFields() {
     ui.subList.querySelectorAll('textarea').forEach(autoSize);
+    ui.elList.querySelectorAll('textarea').forEach(autoSize);
 }
 
 // The web font arrives after first paint and reflows the text, and changing the
 // sidebar width rewraps it, so the fields have to be measured again both times.
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(sizeAllFields);
 new ResizeObserver(sizeAllFields).observe(ui.subList);
+new ResizeObserver(sizeAllFields).observe(ui.elList);
 
 function addSubject(index) {
     state.subjects.forEach((s) => { s.isOpen = false; });
     state.subjects.splice(index + 1, 0, { ...emptySubject(), isOpen: true });
+    const hadElement = state.elements.some((e) => e.isOpen);
+    state.elements.forEach((e) => { e.isOpen = false; });
     state.hover = -1;
     state.indicators = [];
     state.undo = null;
     rebuild();
     renderSubList();
+    if (hadElement) renderElList();
 }
 
 function removeSubject(index) {
@@ -2258,6 +2517,7 @@ syncAlign();
 paintObjectType();
 rebuild();
 renderSubList();
+renderElList();
 
 // Signals that the module finished wiring up, for automated checks.
 document.body.dataset.ready = "true";

@@ -49,6 +49,7 @@ js/app.js             the wiring: load -> parse -> build -> preview -> export
 assets/icons/         icons, copied from design/icons
 server.mjs            local static server: node server.mjs [port]
 start.cmd             Windows launcher: server + browser in one click
+test/fixtures/        drafts made for the tests (elements_ai_draft.svg: subjects plus elements)
 test/golden.mjs       the template against the references (Node, no browser)
 test/e2e.mjs          the real app in headless Chrome over the DevTools protocol
 test/detect.html      parses all 12 files in src_doc/files (open in a browser)
@@ -113,6 +114,7 @@ Live version: `https://nikitashinkov.github.io/svg_constructor/`
 | Input validation | **There is none.** What the user typed into a field is what goes into the file |
 | The first screen | While no field holds anything: one expanded `s0` in the list, a filled `upload_button`, `download_button` and `copy_button` hidden, a drop target in place of the preview, and the settings bar hidden too (there is nothing to set). As soon as a field holds text - or a file is loaded - the screen becomes the ordinary one |
 | Deleting a subject | The last subject cannot be deleted: with a single row, `delete_sub_button` is not drawn at all |
+| Elements | Every shape of a draft that is not a subject's fill or str, in a group or standing alone, and every text, is an **element**: one group per element, listed in «Элементы» (`#el_head` + `#el_list`, shown only while there are any). Both lists sit in one scrolling area, `#lists_scroll`, under the «Субъекты» head: the elements follow the last subject row with the same 8px as a head and its list, and the two scroll together - `#sub_list` and `#el_list` are only as tall as their rows, and centring a row, carrying one past the edge and clamping the row in hand all measure the shared area. Shapes are `g0`, `g1`, ... and texts `t0`, `t1`, ... - the name never carries the text itself - numbered separately, the texts always after the shapes. One order only, so no `sort_button`; a row carried with the pointer stays among its own kind. Otherwise the rows do what the subjects' do: open (an open row is the code field alone, no `fill`/`str` caption), light the element in the preview and the other way round, open on a click in the drawing, add after, delete (any of them - an element is optional). One thing is open at a time across both lists. Paint is **only** in the element's class (`.g0`, `.t0`): a shape is `fill:#808080;stroke:#808080;stroke-width:2` and a text `fill:#808080;font-family:"Arial";font-size:32px` unless the source set its own fill, stroke (and its width), or font size - nothing of it stays inline. Elements count towards the drawing's extent, and so towards the `viewBox`, the static alignment and the hatch |
 | Opening one of our own files | A file already in the KOMPAKS format is read back as it stands rather than detected: the same file comes out again, with every setting it was written with. Which of the two readings a file gets is decided by the file (`js/restore.js`, `isTemplateDocument`), never by the user, and **`detect.js` is not touched for it** - it answers a different question and answers it correctly |
 
 **A browser limitation:** saving into the source folder works in Chrome and Edge
@@ -186,8 +188,8 @@ differences from the dynamic template; everything else is the same:
    lives in `<defs>` -> `<g id="background_elem">`, and is drawn because
    `layer_s0_background` -> `<use xlink:href="#background_elem">` points at it.
    Without a reference from a subject layer KOMPAKS draws no background at all.
-   A simplified version is written for now: the one caption «Источники АЭ» at
-   `x="20" y="765"`.
+   What is written there is the caption «Источники АЭ» at `x="20" y="765"`,
+   then the drawing's elements (see Elements, below).
 4. **The drawing is laid in an area of the page.** The area is three edges of
    the `View` rectangle and one of the caption under it:
 
@@ -219,6 +221,36 @@ differences from the dynamic template; everything else is the same:
    `transform="translate(-dx -dy)"` and stays where it is however far the object
    travels. It is the only negative number in a static file, the start of the
    `viewBox` aside.
+
+### Elements
+
+The rest of the drawing goes where the static references already keep it:
+`<defs>` -> `<g id="background_elem">`, drawn because `layer_s0_background`
+holds `<use xlink:href="#background_elem">`. The same block is used for a
+dynamic object - whether KOMPAKS draws it there has not been checked against
+the application yet. A dynamic drawing without elements has no
+`background_elem` at all, so its file is byte for byte what it was.
+
+* inside `background_elem`: the static caption first (static only), then one
+  `<g class="gN">` per shape and one `<g class="tN">` per text, shapes first -
+  no `id`, as in the references;
+* `<style>` gets `<!-- element -->` with the `.gN` rules and
+  `<!-- element text -->` with the `.tN` rules, after every other class;
+* the markup is geometry only. An untransformed shape keeps its tag and its
+  geometry attributes; a transformed one (its own or a group's) is baked into
+  a `<path>`, as the subjects are. A text keeps `x`/`y`/`dx`/`dy` and its
+  tspans' positions; a pure move goes into `x`/`y` unless a tspan is
+  positioned, and anything else stays as a `transform` attribute;
+* an element with nothing typed into it keeps its number in the list and is
+  left out of the file;
+* elements belong to the drawing, so in a static file they move with the
+  object and carry no opposite move, unlike the caption.
+
+A text's rectangle is measured, not drawn: Arial's ascent and descent (0.905
+and 0.212 of the font size) and the width from a canvas `measureText`. A
+shape's is the path bbox grown by half its stroke. Both live in
+`measureElement` (`detect.js`), which detection, editing and read-back all use,
+so a file reads back to the same numbers it was built from.
 
 ### Geometry
 
@@ -338,13 +370,29 @@ Three strategies, and the first one that fits wins:
 
 1. **By layer name.** Illustrator escapes names that start with a digit: layer
    `0` becomes `id="_x30_"`, `15` becomes `_x31_5`, `s_10` becomes `s_x5F_10`.
-   The application decodes `_xHH_` and takes the number out.
+   The application decodes `_xHH_` and takes the number out. One named group
+   is enough: everything outside the named groups becomes an element (it used
+   to take two groups holding 80% of the shapes, the rest being dropped).
 2. **By group.** Every `<g>` holding shapes is a subject.
 3. **By drawing order.** Figma exports a flat list with no groups and no ids:
    the artboard rectangle, then pairs of "fill / lines".
 
 Editors write their layers top to bottom, so strategies 2 and 3 reverse the
 order.
+
+Only strategy 1 leaves shapes over for elements: 2 and 3 have no way of
+telling a subject from decoration, so they still make every shape part of a
+subject. Text is never part of a subject and is an element under all three.
+Hidden shapes and text are skipped, and so is Figma's artboard rect.
+
+**Telling the source's paint from the browser's default.** The paint is read
+through `getComputedStyle` in the shadow root, and the shadow host carries
+sentinel values (`fill`, `stroke`, `stroke-width`, `font-size`) that the copy
+inherits. Whatever still reads as a sentinel was set by nothing in the file and
+takes the element default; for the subject scoring it reads as SVG's own
+default (black fill, no stroke), as before. Each element is tagged with
+`data-svgc-i` before it is mounted, so its style is found by number rather than
+by walking the copy in step with the original.
 
 The role within a subject is a weighted sum: the element's name (6.0), how the
 bounding boxes nest (5.0), fill and stroke (4.0), "effective thickness" (4.0),
@@ -383,6 +431,7 @@ guessed - every number is read back through the one formula that wrote it:
 | `topPadding` | the `translate` on the group around the layers, plus however far the `viewBox` starts above the artwork - a file written before the transform carried it there instead, and one of the two is always zero |
 | `bottomPadding` | what is left of the `viewBox` height once the artwork and the top offset are taken off it |
 | `alignH`, `alignV`, `alignMargin` | that same `translate`, in a static file: which of the nine alignments, with which margin, would have written it |
+| `elements` | the `<g class="gN">` / `<g class="tN">` children of `background_elem`, markup cut out of the text, paint from the `.gN` / `.tN` rule; other groups there (the static caption, a hand-drawn reference's `text_bg` or `bg_st`) are not elements |
 
 The two offsets are read out of a dynamic file only. A static one is a page of
 a fixed size with the object laid in an area of it, so it holds neither - the
@@ -545,6 +594,22 @@ Last, the two ways round of reading: a static reference restores as static with
 no offsets and rebuilds byte for byte, and a dynamic one still restores as
 dynamic.
 
+The elements have the last section, on `test/fixtures/elements_ai_draft.svg`
+(two named subjects, a stroked line, a group with a styled rect and a bare
+circle, a hidden path, a class-styled text and a bare one): the list is not
+there before a file is, then holds `g0,g1,g2,t0,t1`
+with no button in its head; the file has one group per element with its paint
+in its class and none inline, and `layer_s0_background` points at it; pointing
+at a row lights the element and the other way round; a click in the drawing
+opens the row (one field, no caption) and closes it again; typing into a text
+row rebuilds the file and leaves its name alone; picking a subject closes it; a shape row carried up renumbers,
+a text row carried to the top stops under the shapes and a shape row carried
+down stops above the text; add and delete work within the kind; the element rows
+follow the subject rows 8px down in the one scrolling area, which alone
+scrolls, and squeezed it brings an element's row into view when the element is
+pointed at; the document holds every element; and the file reads back
+and rebuilds byte for byte as dynamic and as static.
+
 The two switch strips have a short section of their own at the very end: the
 label toggles, the gap between the switch and the label toggles, the switch
 still toggles once and not twice now that its click bubbles to the strip, a
@@ -612,17 +677,18 @@ file has a different one: its `layer_o` carries 10 more, on its rectangles.
    calls `s0`. The Illustrator and Figma files agree with each other, so it was
    the reference that was renumbered. Hence `sort_button` (reverse the whole
    list) and carrying a row with the pointer (correct one).
-4. `<text>` is not converted to outlines (that needs font metrics) - text has to
-   be converted to curves before export.
+4. `<text>` is not converted to outlines (that needs font metrics): a text is
+   kept as a text element, and anything meant to be part of a subject has to be
+   converted to curves before export.
 5. Clipping (`clip-path`, `mask`) is ignored.
-6. **A static object's background is simplified for now.** `background_elem` is
-   written with the one caption «Источники АЭ»; the lines, arrows, frames and
-   other text that the references in `src_doc/examples/static` carry are neither
-   built by the template nor kept when such a file is read. The `.text_bg`,
-   `.bg_st`, `.arrows` and `.arrows_1` classes from the references are not
-   written into `<style>` either - by 6.1 nothing spare may be in the file, and
-   there is nothing to use them yet. When the background starts being editable,
-   both the classes and the contents of `background_elem` will have to be added.
+6. **The background is the drawing's elements, and only those.**
+   `background_elem` holds the caption «Источники АЭ» (static) and the elements
+   (section 4, Elements). A hand-drawn static reference's own groups -
+   `text_bg`, `bg_st`, `arrows`, several texts to a group - are not read back as
+   elements, and their classes are not written. Elements cannot be restyled in
+   the app: their paint comes from the source file or the defaults. Nested
+   tspans are flattened to their text, and a tspan's own paint or size is
+   ignored in favour of its text's.
 7. `upload_button` and `download_button` are strictly the same width
    (`flex: 1 1 0`). With the sidebar at 360px half the row is 145.5px, while
    "Загрузить svg-файл..." needs 149.3px at the design's 10px padding, so these

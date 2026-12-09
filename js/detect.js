@@ -11,7 +11,7 @@
 
 import {
     parsePath, normalizePath, applyMatrix, parseTransform, matMul,
-    IDENTITY, isIdentity, pathBBox, shapeToPathData, writePath,
+    IDENTITY, isIdentity, pathBBox, shapeToPathData, writePath, num,
 } from './geometry.js';
 
 const SHAPE_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
@@ -68,10 +68,11 @@ function nameSignal(names) {
  * block (.st0 { fill: ... }) resolves through real CSS without its class names
  * leaking into the application's own stylesheet.
  */
-function withComputedStyles(svgEl, fn) {
+function withComputedStyles(svgEl, fn, inherited) {
     const host = document.createElement('div');
     host.setAttribute('style',
-        'position:fixed;left:-10000px;top:0;width:1px;height:1px;overflow:hidden;visibility:hidden;pointer-events:none');
+        'position:fixed;left:-10000px;top:0;width:1px;height:1px;overflow:hidden;visibility:hidden;pointer-events:none;'
+        + (inherited || ''));
     const root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
     const clone = svgEl.cloneNode(true);
     root.appendChild(clone);
@@ -83,14 +84,26 @@ function withComputedStyles(svgEl, fn) {
     }
 }
 
+// Every element whose paint is wanted is tagged with this before the document
+// is mounted, so its computed style can be looked up in the copy by number
+// rather than by walking the copy in step with the original.
+const MARK = 'data-svgc-i';
+
+/**
+ * Collects the shapes (which the subjects are made of, and whatever is left
+ * becomes an element) and, separately, the text, which is never part of a
+ * subject and always becomes an element.
+ */
 function collectDrawables(svgEl) {
     const out = [];
+    const texts = [];
     let order = 0;
+    let marks = 0;
 
     const walk = (node, ctm, ancestorNames, hidden) => {
         for (const el of Array.from(node.children)) {
             const tag = el.tagName.toLowerCase();
-            if (SKIP_TAGS.has(tag)) continue;
+            if (SKIP_TAGS.has(tag) && tag !== 'text') continue;
 
             const local = parseTransform(el.getAttribute('transform'));
             const nextCtm = isIdentity(local) ? ctm : matMul(ctm, local);
@@ -101,6 +114,13 @@ function collectDrawables(svgEl) {
                 || /display\s*:\s*none/.test(styleAttr)
                 || el.getAttribute('visibility') === 'hidden'
                 || parseFloat(el.getAttribute('opacity')) === 0;
+
+            if (tag === 'text') {
+                if (isHidden || !el.textContent.trim()) continue;
+                el.setAttribute(MARK, String(marks));
+                texts.push({ el, ctm: nextCtm, mark: String(marks++) });
+                continue;
+            }
 
             const names = [
                 el.getAttribute('id'), el.getAttribute('inkscape:label'),
@@ -116,54 +136,69 @@ function collectDrawables(svgEl) {
             const d = shapeToPathData(el);
             if (!d) continue;
             let path = normalizePath(parsePath(d));
-            const transformed = isIdentity(nextCtm);
-            if (!transformed) path = applyMatrix(path, nextCtm);
+            const identity = isIdentity(nextCtm);
+            if (!identity) path = applyMatrix(path, nextCtm);
             const bbox = pathBBox(path);
             if (!bbox || (bbox.w < 1e-6 && bbox.h < 1e-6)) continue;
 
+            el.setAttribute(MARK, String(marks));
             out.push({
-                el, tag, names, ancestorNames, bbox, path,
+                el, tag, names, ancestorNames, bbox, path, identity,
+                mark: String(marks++),
                 docIndex: order++,
                 // Keep the author's own d string when nothing had to be baked in,
                 // so Illustrator output survives byte-for-byte into the result.
-                d: transformed && tag === 'path' ? d.trim() : writePath(path),
+                d: identity && tag === 'path' ? d.trim() : writePath(path),
                 parent: el.parentElement,
             });
         }
     };
 
     walk(svgEl, IDENTITY, [], false);
-    return out;
+    return { drawables: out, texts };
 }
 
-/** Reads resolved paint for each drawable through getComputedStyle. */
-function resolvePaint(svgEl, count) {
-    const paints = [];
+// Inherited by the mounted copy from its host, so that anything the file does
+// not set for itself reads back as one of these - which is how a colour the
+// file asked for is told apart from the browser's own default.
+const UNSET = { fill: 'rgb(1, 2, 3)', stroke: 'rgb(3, 2, 1)', strokeWidth: 0.0123, fontSize: 7.0123 };
+const near = (a, b) => Math.abs(a - b) < 1e-3;
+
+/**
+ * Reads resolved paint for every marked element through getComputedStyle.
+ * `fill`, `stroke` and `strokeWidth` are what a browser would draw with, the
+ * defaults included; `given` says which of them the file itself set.
+ *
+ * @returns {Map<string, object>} by mark
+ */
+function resolvePaint(svgEl) {
+    const paints = new Map();
     withComputedStyles(svgEl, (clone) => {
-        const nodes = [];
-        const walk = (node) => {
-            for (const el of Array.from(node.children)) {
-                const tag = el.tagName.toLowerCase();
-                if (SKIP_TAGS.has(tag)) continue;
-                if (tag === 'g' || tag === 'a' || tag === 'svg') { walk(el); continue; }
-                if (SHAPE_TAGS.has(tag)) nodes.push(el);
-            }
-        };
-        walk(clone);
-        for (const el of nodes) {
+        for (const el of clone.querySelectorAll(`[${MARK}]`)) {
             const cs = getComputedStyle(el);
-            paints.push({
-                fill: (cs.fill || '').trim().toLowerCase(),
-                stroke: (cs.stroke || '').trim().toLowerCase(),
-                strokeWidth: parseFloat(cs.strokeWidth) || 0,
-                display: cs.display,
-                opacity: parseFloat(cs.opacity),
+            const fill = (cs.fill || '').trim().toLowerCase();
+            const stroke = (cs.stroke || '').trim().toLowerCase();
+            const strokeWidth = parseFloat(cs.strokeWidth);
+            const fontSize = parseFloat(cs.fontSize);
+            const given = {
+                fill: fill !== UNSET.fill,
+                stroke: stroke !== UNSET.stroke,
+                strokeWidth: Number.isFinite(strokeWidth) && !near(strokeWidth, UNSET.strokeWidth),
+                fontSize: Number.isFinite(fontSize) && !near(fontSize, UNSET.fontSize),
+            };
+            paints.set(el.getAttribute(MARK), {
+                // SVG's own defaults where the file says nothing: black fill,
+                // no stroke, 1px.
+                fill: given.fill ? fill : 'rgb(0, 0, 0)',
+                stroke: given.stroke ? stroke : 'none',
+                strokeWidth: given.strokeWidth ? strokeWidth : 1,
+                fontSize: given.fontSize ? fontSize : 16,
+                textAnchor: cs.textAnchor,
+                given,
             });
         }
-    });
-    // The style walk mirrors the geometry walk, but it does not drop
-    // zero-area shapes, so only trust it when the counts agree.
-    return paints.length === count ? paints : null;
+    }, `fill:${UNSET.fill};stroke:${UNSET.stroke};stroke-width:${UNSET.strokeWidth}px;font-size:${UNSET.fontSize}px`);
+    return paints;
 }
 
 const isNone = (v) => !v || v === 'none' || v === 'transparent' || v === 'rgba(0, 0, 0, 0)';
@@ -264,10 +299,15 @@ function groupSubjects(drawables, svgEl) {
             byNamedGroup.get(idx).push(dr);
         }
     }
-    if (byNamedGroup.size >= 2 && namedCount >= drawables.length * 0.8) {
+    // Named subject groups are the artist saying which shapes are subjects, so
+    // everything outside them is not - it becomes an element of its own rather
+    // than being forced into a subject or thrown away.
+    if (namedCount > 0) {
+        const named = new Set([...byNamedGroup.values()].flat());
         return {
             strategy: 'names',
             groups: [...byNamedGroup.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]),
+            rest: drawables.filter((dr) => !named.has(dr)),
         };
     }
 
@@ -284,7 +324,7 @@ function groupSubjects(drawables, svgEl) {
         }
     }
     if (byGroup.size >= 1 && [...byGroup.values()].reduce((a, g) => a + g.length, 0) === drawables.length) {
-        return { strategy: 'groups', groups: [...byGroup.values()] };
+        return { strategy: 'groups', groups: [...byGroup.values()], rest: [] };
     }
 
     // Flat document: walk in paint order and start a new subject on every fill.
@@ -295,7 +335,7 @@ function groupSubjects(drawables, svgEl) {
         if (looksLikeFill || !current) { current = [dr]; groups.push(current); }
         else current.push(dr);
     }
-    return { strategy: 'flat', groups };
+    return { strategy: 'flat', groups, rest: [] };
 }
 
 /** Parses an SVG document and returns the subjects it contains. */
@@ -305,11 +345,11 @@ export function detectSubjects(svgText) {
     const svgEl = doc.documentElement;
     if (!svgEl || svgEl.tagName.toLowerCase() !== 'svg') throw new Error('В файле нет элемента <svg>.');
 
-    const drawables = collectDrawables(svgEl);
+    const { drawables, texts } = collectDrawables(svgEl);
     if (!drawables.length) throw new Error('В файле не найдено ни одной фигуры.');
 
-    const paints = resolvePaint(svgEl, drawables.length);
-    if (paints) drawables.forEach((dr, i) => { dr.paint = paints[i]; });
+    const paints = resolvePaint(svgEl);
+    for (const item of drawables.concat(texts)) item.paint = paints.get(item.mark) || null;
 
     const vb = (svgEl.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
     const rootBox = vb.length === 4 && vb.every(Number.isFinite)
@@ -320,7 +360,7 @@ export function detectSubjects(svgText) {
     artwork.forEach((dr, i) => { dr.docIndex = i; });
     if (!artwork.length) throw new Error('В файле нет фигур, кроме фона.');
 
-    const { strategy, groups } = groupSubjects(artwork, svgEl);
+    const { strategy, groups, rest } = groupSubjects(artwork, svgEl);
 
     const subjects = groups.map((members) => {
         const boxes = members.map((m) => m.bbox);
@@ -370,7 +410,244 @@ export function detectSubjects(svgText) {
     // arrives with the highest subject index first.
     if (strategy !== 'names' && subjects.length > 1) subjects.reverse();
 
-    return { subjects, strategy, rootBox };
+    // Everything that is neither a subject's fill nor its lines, in the order
+    // it is drawn: the shapes first, then the text, which has its own numbers.
+    const elements = rest.map(shapeElement)
+        .concat(texts.map(textElement))
+        .filter((e) => e.markup);
+
+    return { subjects, elements, strategy, rootBox };
+}
+
+// ---------------------------------------------------------------- elements
+
+// What an element is drawn with when the file does not say. Everything here
+// ends up in the element's own class: nothing about paint stays inline.
+export const ELEMENT_STYLE = { fill: '#808080', stroke: '#808080', strokeWidth: 2 };
+export const TEXT_STYLE = { fill: '#808080', fontSize: 32 };
+
+// The attributes that say where a shape is. Anything else on it - its paint,
+// its class, its id - is left behind: the paint goes into the element's class.
+const GEOMETRY_ATTRS = {
+    path: ['d'],
+    rect: ['x', 'y', 'width', 'height', 'rx', 'ry'],
+    circle: ['cx', 'cy', 'r'],
+    ellipse: ['cx', 'cy', 'rx', 'ry'],
+    line: ['x1', 'y1', 'x2', 'y2'],
+    polyline: ['points'],
+    polygon: ['points'],
+};
+const TEXT_ATTRS = ['x', 'y', 'dx', 'dy'];
+
+const escapeText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapeAttr = (s) => escapeText(s).replace(/"/g, '&quot;');
+
+const attrsOf = (el, names) => names
+    .filter((n) => el.hasAttribute(n))
+    .map((n) => ` ${n}="${escapeAttr(el.getAttribute(n).trim())}"`)
+    .join('');
+
+/**
+ * A computed colour as the class will hold it: `#RRGGBB`, `none`, or null for
+ * a paint that cannot be carried over (a gradient of the source file, say).
+ */
+function cssColor(value) {
+    const v = (value || '').trim().toLowerCase();
+    if (!v || v === 'none' || v === 'transparent') return { color: 'none' };
+    const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/.exec(v);
+    if (!m) return null;
+    const hex = [m[1], m[2], m[3]]
+        .map((c) => Math.round(Number(c)).toString(16).padStart(2, '0'))
+        .join('').toUpperCase();
+    let alpha = m[4] === undefined ? 1 : parseFloat(m[4]) / (m[4].endsWith('%') ? 100 : 1);
+    if (alpha <= 0) return { color: 'none' };
+    alpha = Math.round(alpha * 100) / 100;
+    return alpha < 1 ? { color: `#${hex}`, opacity: alpha } : { color: `#${hex}` };
+}
+
+const round2 = (v) => Math.round(v * 100) / 100;
+
+/**
+ * The paint of one element: the defaults, with whatever the file set for
+ * itself put in their place.
+ */
+function elementStyle(kind, paint) {
+    const style = kind === 'text' ? { ...TEXT_STYLE } : { ...ELEMENT_STYLE };
+    if (!paint) return style;
+    const take = (key, opacityKey) => {
+        if (!paint.given[key]) return;
+        const c = cssColor(paint[key]);
+        if (!c) return;
+        style[key] = c.color;
+        if (c.opacity !== undefined) style[opacityKey] = c.opacity;
+    };
+    take('fill', 'fillOpacity');
+    take('stroke', 'strokeOpacity');
+    if (paint.given.strokeWidth && style.stroke && style.stroke !== 'none') {
+        style.strokeWidth = round2(paint.strokeWidth);
+    }
+    if (kind === 'text') {
+        if (paint.given.fontSize) style.fontSize = round2(paint.fontSize);
+        if (paint.textAnchor === 'middle' || paint.textAnchor === 'end') style.textAnchor = paint.textAnchor;
+        // A text with an outline and no width given keeps the browser's 1px,
+        // which is what it was drawn with.
+        if (style.stroke && style.stroke !== 'none' && style.strokeWidth === undefined) style.strokeWidth = 1;
+    }
+    return style;
+}
+
+/** A shape left over from the subjects, as an element of its own. */
+function shapeElement(dr) {
+    // A transform from the shape or any group above it is baked into a path,
+    // as the subjects' own geometry is; an untransformed shape keeps its tag.
+    const markup = dr.identity
+        ? `<${dr.tag}${attrsOf(dr.el, GEOMETRY_ATTRS[dr.tag])}></${dr.tag}>`
+        : `<path d="${dr.d}"></path>`;
+    return makeElement('shape', markup, elementStyle('shape', dr.paint));
+}
+
+/** The content of a text element: its own text, and its tspans by position only. */
+function textContentMarkup(el) {
+    let out = '';
+    for (const node of Array.from(el.childNodes)) {
+        if (node.nodeType === 3) out += escapeText(node.nodeValue);
+        else if (node.nodeType === 1 && node.tagName.toLowerCase() === 'tspan') {
+            out += `<tspan${attrsOf(node, TEXT_ATTRS)}>${escapeText(node.textContent)}</tspan>`;
+        }
+    }
+    return out.replace(/\s+/g, ' ').trim();
+}
+
+/** A text of the source file, as an element of its own. */
+function textElement(t) {
+    const el = t.el;
+    const m = t.ctm;
+    let x = el.getAttribute('x');
+    let y = el.getAttribute('y');
+    let transform = '';
+    if (!isIdentity(m)) {
+        const translateOnly = m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1;
+        const single = (v) => v === null || /^\s*[-+\d.eE]+\s*$/.test(v);
+        // A move alone goes into x and y, which is how such a text is usually
+        // meant - unless a tspan carries positions of its own, which are in
+        // the text's coordinates and would be left behind.
+        if (translateOnly && single(x) && single(y) && !el.querySelector('tspan[x], tspan[y]')) {
+            x = num((parseFloat(x) || 0) + m[4]);
+            y = num((parseFloat(y) || 0) + m[5]);
+        } else {
+            transform = translateOnly
+                ? `translate(${num(m[4])} ${num(m[5])})`
+                : `matrix(${m.map((v) => num(v, 4)).join(' ')})`;
+        }
+    }
+    const pos = [['x', x], ['y', y], ['dx', el.getAttribute('dx')], ['dy', el.getAttribute('dy')]]
+        .filter(([, v]) => v !== null && v !== undefined)
+        .map(([k, v]) => ` ${k}="${escapeAttr(String(v).trim())}"`)
+        .join('');
+    const markup = `<text${pos}${transform ? ` transform="${transform}"` : ''}>${textContentMarkup(el)}</text>`;
+    return makeElement('text', markup, elementStyle('text', t.paint));
+}
+
+/** An element as the app keeps it: its markup, its paint, and where it is. */
+export function makeElement(kind, markup, style) {
+    const measured = measureElement(markup, style, kind);
+    return {
+        kind,
+        markup,
+        style,
+        bbox: measured ? measured.bbox : null,
+        text: measured ? measured.text : '',
+        isOpen: false,
+    };
+}
+
+// Arial's ascent and descent, as shares of the font size: what a line of text
+// takes up above and below its baseline.
+const ARIAL_ASCENT = 0.905;
+const ARIAL_DESCENT = 0.212;
+
+let measureCtx = null;
+function textWidth(text, fontSize) {
+    if (!measureCtx && typeof document !== 'undefined') {
+        measureCtx = document.createElement('canvas').getContext('2d');
+    }
+    if (!measureCtx) return text.length * fontSize * 0.55;
+    measureCtx.font = `${fontSize}px Arial`;
+    return measureCtx.measureText(text).width;
+}
+
+/**
+ * Where an element's markup puts it, worked out without drawing it: shapes
+ * through the path geometry, text from the font size and Arial's metrics. A
+ * visible stroke is counted in, so a line at the very edge is not cut off.
+ *
+ * @returns {{bbox: object|null, text: string}|null} null while the markup does
+ *   not parse, so the caller can keep the last good measurement.
+ */
+export function measureElement(markup, style, kind) {
+    const s = style || {};
+    const source = (markup || '').trim();
+    if (!source) return { bbox: null, text: '' };
+
+    if (kind !== 'text') {
+        const geom = parseGeometryFragment(source);
+        if (!geom) return null;
+        const b = geom.bbox;
+        const grow = s.stroke && s.stroke !== 'none' ? (Number(s.strokeWidth) || 0) / 2 : 0;
+        return {
+            bbox: b ? { x: b.x - grow, y: b.y - grow, w: b.w + 2 * grow, h: b.h + 2 * grow } : null,
+            text: '',
+        };
+    }
+
+    const doc = new DOMParser().parseFromString(
+        `<svg xmlns="http://www.w3.org/2000/svg">${source}</svg>`, 'image/svg+xml');
+    if (doc.querySelector('parsererror')) return null;
+    const texts = Array.from(doc.documentElement.children).filter((el) => el.tagName.toLowerCase() === 'text');
+    if (!texts.length) return null;
+
+    const size = Number(s.fontSize) || TEXT_STYLE.fontSize;
+    const first = (v) => parseFloat(String(v || '').trim().split(/[\s,]+/)[0]);
+    const boxes = [];
+    const words = [];
+    for (const el of texts) {
+        const m = parseTransform(el.getAttribute('transform'));
+        // Runs of text: the element's own, and each tspan, which starts where
+        // it says or carries on from where the last run ended.
+        let penX = (first(el.getAttribute('x')) || 0) + (first(el.getAttribute('dx')) || 0);
+        let penY = (first(el.getAttribute('y')) || 0) + (first(el.getAttribute('dy')) || 0);
+        const runs = [];
+        for (const node of Array.from(el.childNodes)) {
+            let text = '';
+            if (node.nodeType === 3) text = node.nodeValue;
+            else if (node.nodeType === 1) {
+                text = node.textContent;
+                if (node.hasAttribute('x')) penX = first(node.getAttribute('x')) || 0;
+                if (node.hasAttribute('y')) penY = first(node.getAttribute('y')) || 0;
+                penX += first(node.getAttribute('dx')) || 0;
+                penY += first(node.getAttribute('dy')) || 0;
+            }
+            text = text.replace(/\s+/g, ' ');
+            if (!text.trim()) continue;
+            const w = textWidth(text, size);
+            runs.push({ x: penX, y: penY, w });
+            penX += w;
+        }
+        // text-anchor applies to each line, which here is each run.
+        const shift = s.textAnchor === 'middle' ? 0.5 : s.textAnchor === 'end' ? 1 : 0;
+        for (const r of runs) {
+            const x0 = r.x - r.w * shift;
+            const y0 = r.y - size * ARIAL_ASCENT;
+            const corners = [[x0, y0], [x0 + r.w, y0], [x0, y0 + size * (ARIAL_ASCENT + ARIAL_DESCENT)],
+                [x0 + r.w, y0 + size * (ARIAL_ASCENT + ARIAL_DESCENT)]]
+                .map(([px, py]) => [m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]]);
+            const xs = corners.map((c) => c[0]);
+            const ys = corners.map((c) => c[1]);
+            boxes.push({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
+        }
+        words.push(el.textContent.replace(/\s+/g, ' ').trim());
+    }
+    return { bbox: boxes.length ? unionOf(boxes) : null, text: words.join(' ').trim() };
 }
 
 /**

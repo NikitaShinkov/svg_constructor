@@ -27,6 +27,16 @@ Illustrator, Figma) into an svg file in the format of the KOMPAKS application.
   layers in the output file renumbered automatically;
 * reordering the subjects: `sort_button` reverses the whole list, and a row can
   be carried to a new place with the pointer;
+* keeping the rest of the drawing: every shape that is not a subject's fill or
+  inner lines, and every text, becomes an element in the «Элементы» list, which
+  follows the subjects in the same scrolling list - one group per element, the
+  shapes named `g0`, `g1`, ... and the texts `t0`, `t1`, ..., numbered separately
+  and always after the shapes. Their rows work as the subjects' do (open, light the element, carry
+  to a new place, add, delete) but have a single order, so no sort button, and
+  an open row holds the element's code alone. All of an element's paint is in
+  a class of its own (`.g0`, `.t0`, ...): grey `#808080` with a 2px `#808080`
+  stroke for a shape, and `#808080` Arial 32px for a text, unless the source
+  file set its own fill, stroke or font size;
 * downloading the new svg with the «Скачать» button and copying its code to the
   clipboard with the button next to it;
 * the click area (`layer_sN_frame`, the rectangle KOMPAKS lets the operator
@@ -68,8 +78,8 @@ dynamic one in these ways only:
 * the object's background - lines, shapes and text - lives in `<defs>` ->
   `<g id="background_elem">`, and is drawn because `layer_s0_background` points
   at it. Without a reference from a subject layer the third-party application
-  draws no background at all. A simplified version is written for now: the one
-  caption «Источники АЭ»;
+  draws no background at all. The template writes the caption «Источники АЭ»
+  there, and the drawing's elements after it;
 * the drawing is laid in an area of the page: the top, bottom and left edges of
   the `View` rectangle, reaching left as far as the caption under it. The
   «Выравнивание» block on the settings bar - which takes the offsets' place
@@ -108,7 +118,15 @@ the document, not the object being moved inside it.
 
 The indicators, the states and the reserve hatch are all built from the
 template - there is no need to look for them in the source file. Fill and stroke
-properties of the source are not kept: only its geometry is taken.
+properties of the subjects are not kept: only their geometry is taken. The
+elements are the one place the source's own paint survives, and even there it
+is moved out of the markup into the element's class.
+
+The elements go where the static template has always kept its background: one
+`<g class="gN">` or `<g class="tN">` each inside `<defs>` ->
+`<g id="background_elem">`, which `layer_s0_background` points at. The same is
+done for a dynamic object, which has a `background_elem` only while it has
+elements - a drawing without any is built exactly as before.
 
 ## Running it
 
@@ -149,7 +167,8 @@ Which one is taken is decided by the file, not by the user:
    set from `#circle`, the hatch angle and stripe from the gradient, each
    subject's click area from `layer_sN_frame`, each indicator's nudge from the
    `x`/`y` of its `<use>`, and the two document offsets from the `viewBox`
-   and the group the layers sit in. Which of the two templates it was built
+   and the group the layers sit in, and the elements from `background_elem`
+   with their paint from their classes. Which of the two templates it was built
    from is read from it as well, so a static file comes back static; a static
    page holds no offsets but does hold where the object was laid, so the
    alignment and its margin are read out of that instead.
@@ -232,11 +251,13 @@ in the fields, and a sketch from an editor still goes through the detection.
   that was renumbered. The layer names in the source file are the only thing the
   order is read from, which is why the list can be reversed and its rows carried
   to new places.
-* **A static object's background is simplified.** Only the «Источники АЭ»
-  caption is written; the lines, arrows and other text that the static
-  references carry are neither built nor kept when such a file is read.
-* `<text>` is not converted to outlines - text has to be converted to curves in
-  the editor before export.
+* **The background is the drawing's elements.** Besides them only the
+  «Источники АЭ» caption is written; the grouped lines, arrows and texts of the
+  hand-drawn static references are not read back as elements. An element's
+  paint cannot be changed in the app - it comes from the source or the defaults.
+* `<text>` is not converted to outlines: a text is kept as a text element, and
+  anything meant to be part of a subject has to be converted to curves in the
+  editor before export.
 * Clipping (`clip-path`, `mask`) is ignored.
 * The «Загрузить» and «Скачать» buttons are strictly the same width, so their
   horizontal padding is 6px rather than the design's 10px - otherwise the label

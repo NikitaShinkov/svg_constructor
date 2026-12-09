@@ -153,7 +153,74 @@ const STATIC_STYLE = `
         <!-- src background text -->
         .text_src {fill:#FFFFFF;font-size: 32px;}`;
 
-function styleBlock(p, set) {
+// ---------------------------------------------------------------- elements
+
+/**
+ * Everything in the drawing that is not a subject - lines, shapes and text -
+ * is an element: one group each, with all of its paint in a class of its own.
+ * Shapes are g0, g1, ... and texts t0, t1, ..., numbered separately and always
+ * after the shapes. An element with nothing typed into it keeps its number and
+ * is left out of the file.
+ *
+ * @returns {{element: object, cls: string, label: string}[]} in file order
+ */
+export function elementOrder(elements) {
+    const list = elements || [];
+    const shapes = list.filter((e) => e.kind !== 'text');
+    const texts = list.filter((e) => e.kind === 'text');
+    return shapes.map((element, i) => ({ element, cls: `g${i}`, label: `g${i}` }))
+        .concat(texts.map((element, i) => ({ element, cls: `t${i}`, label: `t${i}` })));
+}
+
+const hasMarkup = (e) => !!(e && (e.markup || '').trim());
+
+/** Where a size or a width goes into a class: as a plain number, no padding. */
+const cssNum = (v) => String(Math.round(Number(v) * 100) / 100);
+
+/** The declarations of one element's class, in the order they are written. */
+export function elementCss(element) {
+    const s = element.style || {};
+    const out = [];
+    const paint = (key, opacity, css) => {
+        if (!s[key]) return;
+        out.push(`${css}:${s[key]}`);
+        if (s[key] !== 'none' && s[opacity] !== undefined) out.push(`${css}-opacity:${cssNum(s[opacity])}`);
+    };
+    paint('fill', 'fillOpacity', 'fill');
+    const stroked = s.stroke && s.stroke !== 'none';
+    if (element.kind !== 'text' || stroked) {
+        paint('stroke', 'strokeOpacity', 'stroke');
+        if (stroked && s.strokeWidth !== undefined) out.push(`stroke-width:${cssNum(s.strokeWidth)}`);
+    }
+    if (element.kind === 'text') {
+        out.push('font-family:"Arial"');
+        out.push(`font-size:${cssNum(s.fontSize)}px`);
+        if (s.textAnchor) out.push(`text-anchor:${s.textAnchor}`);
+    }
+    return out.join(';');
+}
+
+function elementStyles(order) {
+    const written = order.filter((o) => hasMarkup(o.element));
+    if (!written.length) return '';
+    const shapes = written.filter((o) => o.element.kind !== 'text');
+    const texts = written.filter((o) => o.element.kind === 'text');
+    const rules = (list) => list.map((o) => `
+        .${o.cls} {${elementCss(o.element)}}`).join('');
+    return (shapes.length ? `
+        <!-- element -->${rules(shapes)}` : '')
+        + (texts.length ? `
+        <!-- element text -->${rules(texts)}` : '');
+}
+
+function elementGroups(order) {
+    return order.filter((o) => hasMarkup(o.element)).map((o) => `            <g class="${o.cls}">
+                ${o.element.markup.trim()}
+            </g>
+`).join('');
+}
+
+function styleBlock(p, set, order) {
     return `    <style type="text/css">
         <!-- subject click area -->
         .frame {fill:none}
@@ -186,7 +253,7 @@ function styleBlock(p, set) {
         <!-- indicator insert fill -->
         .insert {fill:#143D8F}
         <!-- indicator scale -->
-        .scale {transform:scale(${f2(p.indicatorScale)})}${isStatic(p) ? STATIC_STYLE : ''}
+        .scale {transform:scale(${f2(p.indicatorScale)})}${isStatic(p) ? STATIC_STYLE : ''}${elementStyles(order)}
     </style>`;
 }
 
@@ -200,13 +267,18 @@ function styleBlock(p, set) {
  * that moves the subject group and stays where it is however far the object
  * travels.
  */
-function backgroundElem(shiftX, shiftY) {
-    return `        <!--background-->
-        <g id="background_elem">
-            <g class="text text_src" transform="translate(${f2(-shiftX)} ${f2(-shiftY)})">
+function backgroundElem(staticDoc, shiftX, shiftY, order) {
+    const caption = staticDoc ? `            <g class="text text_src" transform="translate(${f2(-shiftX)} ${f2(-shiftY)})">
                 <text x="20" y="765">Источники АЭ</text>
             </g>
-        </g>
+` : '';
+    // The elements are part of the drawing, so they move with it: no opposite
+    // move, unlike the caption.
+    const elements = elementGroups(order);
+    if (!caption && !elements) return '';
+    return `        <!--background-->
+        <g id="background_elem">
+${caption}${elements}        </g>
 
 `;
 }
@@ -433,8 +505,11 @@ export function indicatorPositions(frame, p, offsets) {
  * the same numbers as the file, so the two can never point at different places.
  *
  * @param {{fillBBox:object, strokeBBox:object}[]} subjects
+ * @param {object} [params]
+ * @param {{bbox:object}[]} [elements] the rest of the drawing, which the
+ *   document has to hold as well
  */
-export function computeLayout(subjects, params) {
+export function computeLayout(subjects, params, elements) {
     const p = { ...PARAMS, ...(params || {}) };
     const half = p.stOutWidth / 2;
 
@@ -487,6 +562,14 @@ export function computeLayout(subjects, params) {
             minX = Math.min(minX, r.x); minY = Math.min(minY, r.y);
             maxX = Math.max(maxX, r.x + r.w); maxY = Math.max(maxY, r.y + r.h);
         }
+    }
+    // The elements are part of the drawing too, and one beside the subjects
+    // must not be cut off by a box measured on the subjects alone.
+    for (const e of elements || []) {
+        const r = hasMarkup(e) && e.bbox;
+        if (!r) continue;
+        minX = Math.min(minX, r.x); minY = Math.min(minY, r.y);
+        maxX = Math.max(maxX, r.x + r.w); maxY = Math.max(maxY, r.y + r.h);
     }
     if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 0; maxY = 0; }
 
@@ -552,10 +635,13 @@ export function computeLayout(subjects, params) {
 
 /**
  * @param {{fill:string, strokeIn:string, fillBBox:object}[]} subjects
+ * @param {object} [params]
+ * @param {object[]} [elements] see elementOrder
  * @returns {string} the complete SVG document
  */
-export function buildSvg(subjects, params) {
-    const layout = computeLayout(subjects, params);
+export function buildSvg(subjects, params, elements) {
+    const layout = computeLayout(subjects, params, elements);
+    const order = elementOrder(elements);
     const { p, frames, w: objW, h: objH, viewW, viewH, shiftX, shiftY } = layout;
     // The file's box, not the document's: see computeLayout. Everything written
     // below is in the file's coordinates.
@@ -577,9 +663,11 @@ export function buildSvg(subjects, params) {
         .join('');
 
     // Only s0 carries the background: KOMPAKS draws nothing that no subject
-    // layer refers to, and one reference is enough to have it drawn.
+    // layer refers to, and one reference is enough to have it drawn. A
+    // dynamic object has one only when it has elements to draw.
+    const background = backgroundElem(staticDoc, shiftX, shiftY, order);
     const layers = subjects
-        .map((s, i) => subjectLayer(i, frames[i].indicators, staticDoc && i === 0))
+        .map((s, i) => subjectLayer(i, frames[i].indicators, !!background && i === 0))
         .join('');
 
     // Where the object sits in the document, as an inline transform - a class
@@ -609,10 +697,10 @@ ${indent(layers)}    </g>
 `;
 
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="${layout.fileViewBox}" width="${f2(viewW)}" height="${f2(viewH)}"${layout.preserveAspectRatio ? ` preserveAspectRatio="${layout.preserveAspectRatio}"` : ''}>
-${styleBlock(p, set)}
+${styleBlock(p, set, order)}
 
     <defs>
-${staticDoc ? backgroundElem(shiftX, shiftY) : ''}        <!--gradient-->
+${background}        <!--gradient-->
         <linearGradient id="linear_grad" x1="${f0(hatch.x1)}" x2="${f0(hatch.x2)}" y1="${f0(hatch.y1)}" y2="${f0(hatch.y2)}" gradientUnits="userSpaceOnUse">
 ${stops}
         </linearGradient>

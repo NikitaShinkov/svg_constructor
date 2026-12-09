@@ -147,7 +147,18 @@
                     <img src="assets/icons/sort_down_icon.svg" alt="" width="19" height="12">
                 </button>
             </div>
-            <div class="sub_list" id="sub_list"></div>
+            <!-- One scrolling list holds both: the subjects, and straight after
+                 them everything in the drawing that is not a subject, one row
+                 per element - the shapes (g0, g1, ...) and then the text (t0,
+                 t1, ...). The elements have one order only, so no sort button,
+                 and their part is shown only while there are any. -->
+            <div class="lists_scroll" id="lists_scroll">
+                <div class="sub_list" id="sub_list"></div>
+                <div class="head_line el_head" id="el_head">
+                    <p class="sidebar_title">Элементы</p>
+                </div>
+                <div class="sub_list el_list" id="el_list"></div>
+            </div>
         </div>
 
         <div class="button_block">

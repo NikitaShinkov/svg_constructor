@@ -24,7 +24,7 @@
 // layer_sN_stroke_in is lifted out of the text as it stands, so a file that is
 // loaded and exported again comes back the way it went in.
 
-import { parseGeometryFragment } from './detect.js';
+import { parseGeometryFragment, makeElement, TEXT_STYLE } from './detect.js';
 import {
     PARAMS, INDICATOR_KEYS, indicatorPositions, computeLayout, hatchVector,
     STATIC_DOC, alignArea, alignOffset,
@@ -70,8 +70,8 @@ function num(value, fallback) {
  * Serialising the parsed element instead would re-quote attributes and
  * self-close empty tags, neither of which the format allows.
  */
-function groupInner(text, id) {
-    const open = new RegExp(`<g\\s+id="${id}"[^>]*>`).exec(text);
+function groupInner(text, id, attr = 'id') {
+    const open = new RegExp(`<g\\s+${attr}="${id}"[^>]*>`).exec(text);
     if (!open) return null;
     const start = open.index + open[0].length;
     const tags = /<(\/?)g\b([^>]*)>/g;
@@ -103,6 +103,63 @@ function markupOf(doc, text, id) {
     if (!el) return '';
     const ser = new XMLSerializer();
     return Array.from(el.children).map((c) => ser.serializeToString(c)).join('');
+}
+
+/**
+ * The declarations of one class in the file's <style>, by property. Our own
+ * classes are written one rule each, so the first rule for it is the one.
+ */
+function classRule(style, cls) {
+    const m = new RegExp(`\\.${cls}\\s*\\{([^}]*)\\}`).exec(style);
+    const out = {};
+    if (!m) return out;
+    for (const part of m[1].split(';')) {
+        const at = part.indexOf(':');
+        if (at > 0) out[part.slice(0, at).trim().toLowerCase()] = part.slice(at + 1).trim();
+    }
+    return out;
+}
+
+/**
+ * The elements - everything in the drawing that is not a subject - read back
+ * out of background_elem: one group each, `gN` for a shape and `tN` for a
+ * text, with its paint in the class of the same name. The markup is cut out of
+ * the text, as the subjects' is. The caption a static file carries is not an
+ * element: the template writes it, and it is left to the template.
+ */
+function readElements(doc, text, style) {
+    const bg = doc.querySelector('[id="background_elem"]');
+    if (!bg) return [];
+    const found = [];
+    for (const g of Array.from(bg.children)) {
+        if (g.tagName.toLowerCase() !== 'g') continue;
+        const m = /^(g|t)(\d+)$/.exec((g.getAttribute('class') || '').trim());
+        if (!m) continue;
+        const kind = m[1] === 't' ? 'text' : 'shape';
+        const raw = groupInner(text, m[0], 'class');
+        const ser = new XMLSerializer();
+        const markup = raw !== null
+            ? raw.trim()
+            : Array.from(g.children).map((c) => ser.serializeToString(c)).join('');
+
+        const rule = classRule(style, m[0]);
+        const css = {};
+        const number = (v) => num(v, undefined);
+        if (rule.fill !== undefined) css.fill = rule.fill;
+        if (rule['fill-opacity'] !== undefined) css.fillOpacity = number(rule['fill-opacity']);
+        if (rule.stroke !== undefined) css.stroke = rule.stroke;
+        if (rule['stroke-opacity'] !== undefined) css.strokeOpacity = number(rule['stroke-opacity']);
+        if (rule['stroke-width'] !== undefined) css.strokeWidth = number(rule['stroke-width']);
+        if (kind === 'text') {
+            css.fontSize = num(rule['font-size'], TEXT_STYLE.fontSize);
+            if (rule['text-anchor']) css.textAnchor = rule['text-anchor'];
+        }
+        found.push({ kind, n: Number(m[2]), element: makeElement(kind, markup, css) });
+    }
+    // Shapes first and then text, each by its own number - the order the
+    // builder writes them in, whatever order the file has them in.
+    const byKind = (k) => found.filter((f) => f.kind === k).sort((a, b) => a.n - b.n).map((f) => f.element);
+    return byKind('shape').concat(byKind('text'));
 }
 
 /** The nearest prepared indicator size, since only those can be rebuilt. */
@@ -290,7 +347,7 @@ function isStaticDocument(doc) {
  * Reads a KOMPAKS file this application could have written.
  *
  * @param {string} svgText
- * @returns {{subjects: object[], params: object}|null} null when the file is
+ * @returns {{subjects: object[], elements: object[], params: object}|null} null when the file is
  *   not in our format and the editor's own detection should have it instead.
  */
 export function restoreDocument(svgText) {
@@ -374,10 +431,13 @@ export function restoreDocument(svgText) {
     }
     if (!subjects.length) return null;
 
+    const elements = readElements(doc, svgText, style);
+
     // The artwork as it stands now, which is what the gradient was measured on
-    // and what the viewBox was grown from. Both offsets are held at zero here:
-    // they are what this layout is about to be compared against.
-    const layout = computeLayout(subjects, { ...params, topPadding: 0, bottomPadding: 0 });
+    // and what the viewBox was grown from - the elements included, since the
+    // builder counts them in. Both offsets are held at zero here: they are what
+    // this layout is about to be compared against.
+    const layout = computeLayout(subjects, { ...params, topPadding: 0, bottomPadding: 0 }, elements);
     Object.assign(params, readHatch(doc.querySelector('[id="linear_grad"]'), layout.w, layout.h));
 
     // A static document is a page of a fixed size with the object laid into an
@@ -398,5 +458,5 @@ export function restoreDocument(svgText) {
         params.bottomPadding = clamp(round2(view.h - layout.h - top), ...RANGE.bottomPadding);
     }
 
-    return { subjects, params };
+    return { subjects, elements, params };
 }

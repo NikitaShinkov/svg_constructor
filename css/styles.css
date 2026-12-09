@@ -460,28 +460,43 @@ body.is_resizing {
     font-weight: 400;
 }
 
-/* position: relative makes the list the offsetParent of its rows, which is what
-   centring a row in view is measured against. */
-.sub_list {
-    position: relative;
+/* The one scrolling area under the «Субъекты» head: the subject rows, and
+   straight after them the «Элементы» head and the element rows, which scroll
+   with them as one list. It fills the rest of the panel, and the space under
+   the last row is empty list. */
+.lists_scroll {
     display: flex;
     flex-direction: column;
-    gap: 0;
+    gap: 8px;
     overflow-y: auto;
     flex: 1;
     min-height: 0;
 }
 
-.sub_list::-webkit-scrollbar { width: 4px; }
-.sub_list::-webkit-scrollbar-track { background: var(--scroll-track); }
-.sub_list::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
-.sub_list::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
-.sub_list::-webkit-scrollbar-corner { background: var(--scroll-track); }
+.lists_scroll::-webkit-scrollbar { width: 4px; }
+.lists_scroll::-webkit-scrollbar-track { background: var(--scroll-track); }
+.lists_scroll::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+.lists_scroll::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+.lists_scroll::-webkit-scrollbar-corner { background: var(--scroll-track); }
+
+/* The rows of one kind, as tall as they are: the scrolling is the area's. */
+.sub_list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    flex: 0 0 auto;
+}
+
+.el_head,
+.el_list { display: none; }
+
+.sub_list_wrap.has_elements .el_head { display: flex; flex: 0 0 auto; }
+.sub_list_wrap.has_elements .el_list { display: flex; }
 
 /* Chrome ignores the ::-webkit-scrollbar rules as soon as scrollbar-width is
    set, so the standard properties are kept for Firefox only. */
 @supports not selector(::-webkit-scrollbar) {
-    .sub_list {
+    .lists_scroll {
         scrollbar-width: thin;
         scrollbar-color: var(--scroll-thumb) var(--scroll-track);
     }

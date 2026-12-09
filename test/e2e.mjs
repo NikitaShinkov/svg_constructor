@@ -4423,6 +4423,111 @@ try {
         return [ev.defaultPrevented, shifted.defaultPrevented];
     })()`, [true, true]);
 
+    // ---- the list follows what is picked ------------------------------------
+
+    // CC2 has 26 subjects, more than the list can show at once.
+    await session.send('Page.navigate', { url: `http://localhost:${appPort}/index.html` });
+    await waitUntil(session, `document.body.dataset.ready === 'true'`);
+    {
+        const doc = await session.send('DOM.getDocument');
+        const { nodeId } = await session.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#file_input' });
+        await session.send('DOM.setFileInputFiles', {
+            nodeId, files: [path.join(root, 'src_doc', 'examples', 'CC2_4m7v26s_S-R-S-S.svg')],
+        });
+        await waitUntil(session, `document.body.dataset.loaded === 'true'`);
+        await sleep(400);
+    }
+    const mouseClick = async (at) => {
+        await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, pointerType: 'mouse' });
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await session.send('Input.dispatchMouseEvent', {
+                type, x: at.x, y: at.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0,
+                clickCount: 1, pointerType: 'mouse',
+            });
+        }
+        await sleep(250);
+    };
+    // A point on a subject's own shape, clear of its corners.
+    const onSubject = (i) => `(() => {
+        const r = document.querySelector('#highlight_front .hl_outline[data-index="${i}"]').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width * 0.5), y: Math.round(r.top + r.height * 0.5) };
+    })()`;
+    const rowPlace = (i) => `(() => {
+        const l = document.getElementById('lists_scroll');
+        const row = document.querySelectorAll('#sub_list .sub_block')[${i}].getBoundingClientRect();
+        return {
+            open: [...document.querySelectorAll('#sub_list .sub_block.is_open')].map(b => b.dataset.index).join(','),
+            fromTop: Math.round(row.top - l.getBoundingClientRect().top),
+            atBottom: Math.abs(l.scrollTop - (l.scrollHeight - l.clientHeight)) <= 1,
+        };
+    })()`;
+
+    await mouseClick(await session.evaluate(onSubject(5)));
+    await step('a subject picked in the drawing brings its row to the top of the list', rowPlace(5),
+        { open: '5', fromTop: 0, atBottom: false });
+    await mouseClick(await session.evaluate(onSubject(25)));
+    await step('and one too near the end for that takes the list to its bottom', `(() => {
+        const p = ${rowPlace(25)};
+        return { open: p.open, atBottom: p.atBottom };
+    })()`, { open: '25', atBottom: true });
+
+    // A click on a row: the place clicked stays under the pointer while the
+    // row and the blocks above the list open.
+    await session.evaluate(`document.getElementById('preview_svg').click()`);
+    await sleep(150);
+    // The row that is at height `y` with the list scrolled to `scrollTop`, and
+    // a click 8px into it; what comes back says where in the row that was.
+    const rowClick = async (scrollTop, y) => {
+        const found = await session.evaluate(`(() => {
+            const l = document.getElementById('lists_scroll');
+            if (${scrollTop} !== null) l.scrollTop = ${scrollTop};
+            const rows = [...document.querySelectorAll('#sub_list .sub_block')];
+            const i = rows.findIndex(b => { const r = b.getBoundingClientRect(); return r.top <= ${y} && r.bottom > ${y}; });
+            const r = rows[i].getBoundingClientRect();
+            const num = rows[i].querySelector('.sub_num').getBoundingClientRect();
+            return { i, at: { x: Math.round(num.left + num.width / 2), y: Math.round(r.top + 8) }, top: r.top };
+        })()`);
+        await mouseClick(found.at);
+        await sleep(400);       // apart from the next click, which is not a double one
+        return { i: found.i, at: found.at, into: found.at.y - found.top };
+    };
+    const underPointer = (click) => `(() => {
+        const l = document.getElementById('lists_scroll');
+        const view = l.getBoundingClientRect();
+        const row = document.querySelectorAll('#sub_list .sub_block')[${click.i}].getBoundingClientRect();
+        const place = row.top + ${click.into};
+        return {
+            open: [...document.querySelectorAll('#sub_list .sub_block.is_open')].map(b => b.dataset.index).join(','),
+            off: Math.round(place - ${click.at.y}),
+            fromListTop: Math.round(place - view.top),
+            pointerCovered: ${click.at.y} < view.top,
+            blocks: getComputedStyle(document.getElementById('click_area_settings')).display !== 'none',
+        };
+    })()`;
+    {
+        // Low in the list, under where the blocks open: it can stay exactly.
+        const click = await rowClick(120, 600);
+        await step('a row clicked open stays where it was under the pointer', `(() => {
+            const p = ${underPointer(click)};
+            return { open: p.open === String(${click.i}), off: Math.abs(p.off) <= 1, blocks: p.blocks };
+        })()`, { open: true, off: true, blocks: true });
+        const again = await rowClick(null, click.at.y);
+        await step('and so does one clicked closed', `(() => {
+            const p = ${underPointer(again)};
+            return { open: p.open, same: ${again.i === click.i}, off: Math.abs(p.off) <= 1, blocks: p.blocks };
+        })()`, { open: '', same: true, off: true, blocks: false });
+    }
+    {
+        // High in the list: the blocks open over where the pointer is, so the
+        // place clicked goes to the top of the list, as near as it can get.
+        const top = await session.evaluate(`Math.round(document.getElementById('lists_scroll').getBoundingClientRect().top)`);
+        const click = await rowClick(120, top + 30);
+        await step('where a block now covers the pointer, the place clicked is at the top of the list', `(() => {
+            const p = ${underPointer(click)};
+            return { open: p.open === String(${click.i}), covered: p.pointerCovered, fromListTop: Math.abs(p.fromListTop) <= 1 };
+        })()`, { open: true, covered: true, fromListTop: true });
+    }
+
     if (errors.length) {
         failures++;
         console.log('\nPage errors:');

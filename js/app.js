@@ -493,7 +493,10 @@ function renderHighlights() {
             hit.addEventListener('click', (e) => {
                 e.stopPropagation();
                 if (edge.justDragged) return;
+                const was = selectedIndex();
                 selectIndicator(index, key, e.shiftKey);
+                // Picking an indicator of another subject picks that subject.
+                if (selectedIndex() !== was && selectedIndex() >= 0) rowToTop(ui.subList.children[selectedIndex()]);
             });
             ui.hlFront.appendChild(hit);
         }
@@ -613,6 +616,7 @@ function subjectHit(box, index) {
         // something to line up on: it stays where it is, the rest move to it.
         if (e.shiftKey && state.indicators.length) { togglePick({ subject: index, anchor: true }); return; }
         toggleSubject(index);
+        if (selectedIndex() === index) rowToTop(ui.subList.children[index]);
     });
     return r;
 }
@@ -634,6 +638,7 @@ function elementHit(box, i) {
         // With Shift, while a group is being gathered, it joins the group.
         if (e.shiftKey && state.indicators.length) { togglePick({ element: i }); return; }
         toggleElement(i);
+        if (openElement() === i) rowToTop(ui.elList.children[i]);
     });
     return r;
 }
@@ -829,6 +834,44 @@ function centreInList(block) {
     const offset = block.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
     const target = offset - (list.clientHeight - block.offsetHeight) / 2;
     list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, target));
+}
+
+/**
+ * Scrolls the list so that the row stands at its top - or, for a row too near
+ * the end for that, so that the list is at its bottom, which the scroll range
+ * clamps it to by itself. For a row picked in the drawing, after the row and
+ * the blocks above the list have opened, so it is measured as it now stands.
+ */
+function rowToTop(block) {
+    if (!block) return;
+    const list = ui.listScroll;
+    list.scrollTop += block.getBoundingClientRect().top - list.getBoundingClientRect().top;
+}
+
+/**
+ * A click on a row opens or closes it, and the blocks above the list come or
+ * go with it, so everything under the pointer moves. This keeps the place in
+ * the row that was clicked under the pointer: the row is measured before and
+ * after, and the list scrolled by the difference. Where the scroll range runs
+ * out, it stops as close as it can get - the browser clamps scrollTop.
+ *
+ * @param {() => HTMLElement} rowAfter the row once the change is made, since
+ *   rebuilding a list replaces its rows
+ */
+function keepUnderPointer(block, e, change, rowAfter) {
+    const at = e.clientY - block.getBoundingClientRect().top;
+    change();
+    const row = rowAfter();
+    if (!row) return;
+    const box = row.getBoundingClientRect();
+    // A row that closed may be shorter than the place clicked in it.
+    const within = Math.max(0, Math.min(at, box.height - 1));
+    // The place has to stay in sight: where a block above the list now covers
+    // the pointer, or the list now ends above it, the nearest edge of the list
+    // is as close as it can get.
+    const view = ui.listScroll.getBoundingClientRect();
+    const wanted = Math.max(view.top, Math.min(view.bottom - 1, e.clientY));
+    ui.listScroll.scrollTop += box.top + within - wanted;
 }
 
 /** Expands one subject and closes the rest. */
@@ -1621,7 +1664,7 @@ function renderSubList() {
         block.addEventListener('click', (e) => {
             if (e.target.closest('textarea, button')) return;
             if (drag.justDropped) return;
-            toggleSubject(index);
+            keepUnderPointer(block, e, () => toggleSubject(index), () => ui.subList.children[index]);
         });
 
         // Pointing at a row lights up the subject in the drawing.
@@ -1678,7 +1721,7 @@ function renderElList() {
         block.addEventListener('click', (e) => {
             if (e.target.closest('textarea, button')) return;
             if (drag.justDropped) return;
-            toggleElement(index);
+            keepUnderPointer(block, e, () => toggleElement(index), () => ui.elList.children[index]);
         });
         block.addEventListener('mouseenter', () => setElHover(index, false));
         block.addEventListener('mouseleave', () => setElHover(-1, false));

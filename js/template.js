@@ -191,6 +191,55 @@ export function elementBox(element) {
     return { x: b.x + o.x, y: b.y + o.y, w: b.w, h: b.h };
 }
 
+/**
+ * The top-level parts of an element's markup, in the order they are written,
+ * each with where it starts and ends in the text: a `<text>` is a text, and
+ * anything else - a path, a rect, a group - is a shape. Comments and the
+ * whitespace between the parts belong to none of them. Null while the tags do
+ * not balance, which is what a half-typed piece of markup looks like.
+ *
+ * A string scanner rather than a parser, so that the markup can be cut up and
+ * put back together exactly as it was typed, and so that it runs in Node.
+ */
+export function splitParts(markup) {
+    const src = markup || '';
+    const tag = /<!--[\s\S]*?-->|<(\/?)([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
+    const parts = [];
+    let depth = 0;
+    let start = -1;
+    let name = '';
+    let m;
+    while ((m = tag.exec(src))) {
+        if (m[0].startsWith('<!--')) continue;
+        if (m[1] !== '/') {
+            if (depth === 0) { start = m.index; name = m[2].toLowerCase(); }
+            if (m[4] === '/') {
+                if (depth === 0) parts.push({ name, start, end: tag.lastIndex });
+            } else depth++;
+        } else {
+            depth--;
+            if (depth < 0) return null;
+            if (depth === 0) parts.push({ name, start, end: tag.lastIndex });
+        }
+    }
+    if (depth !== 0) return null;
+    return parts.map((p) => ({
+        kind: p.name === 'text' ? 'text' : 'shape',
+        start: p.start,
+        end: p.end,
+        markup: src.slice(p.start, p.end),
+    }));
+}
+
+/** True for a shape element that holds text as well - a group with text in it. */
+export function holdsText(element) {
+    if (!element || element.kind === 'text') return false;
+    return (splitParts(element.markup) || []).some((p) => p.kind === 'text');
+}
+
+// The class the texts of a group are painted with, inside the group's own.
+const groupTextClass = (cls) => `${cls}_t`;
+
 /** Where a size or a width goes into a class: as a plain number, no padding. */
 const cssNum = (v) => String(Math.round(Number(v) * 100) / 100);
 
@@ -218,13 +267,54 @@ export function elementCss(element) {
     return out.join(';');
 }
 
+/**
+ * The class of the texts inside a group. They sit inside the group's own
+ * class and would inherit its paint, so whatever of it would reach them is
+ * stopped here: an opacity they do not have of their own, the group's stroke
+ * when they have none, its dashes when they have a stroke without any.
+ */
+export function groupTextCss(element) {
+    const g = element.style || {};
+    const t = { ...TEXT_DEFAULT, ...(element.textStyle || {}) };
+    const painted = (v) => !!v && v !== 'none';
+    const textStroked = painted(t.stroke);
+    if (g.fillOpacity !== undefined && t.fillOpacity === undefined && painted(t.fill)) t.fillOpacity = 1;
+    if (textStroked && g.strokeOpacity !== undefined && t.strokeOpacity === undefined) t.strokeOpacity = 1;
+    const out = elementCss({ kind: 'text', style: t }).split(';');
+    const stops = [];
+    if (painted(g.stroke) && !textStroked) stops.push('stroke:none');
+    if (textStroked && Array.isArray(g.strokeDash) && !Array.isArray(t.strokeDash)) stops.push('stroke-dasharray:none');
+    const at = out.indexOf('font-family:"Arial"');
+    out.splice(at, 0, ...stops);
+    return out.join(';');
+}
+
+// What a text inside a group is painted with when nothing says otherwise.
+const TEXT_DEFAULT = { fill: '#808080', fontSize: 32 };
+
+/**
+ * A group's markup as it goes into the file: each text wrapped in a group of
+ * the text class, the rest exactly as typed.
+ */
+function wrapTexts(markup, cls) {
+    const parts = splitParts(markup);
+    if (!parts) return markup;
+    let out = markup;
+    for (const p of parts.slice().reverse()) {
+        if (p.kind !== 'text') continue;
+        out = `${out.slice(0, p.start)}<g class="${groupTextClass(cls)}">${p.markup}</g>${out.slice(p.end)}`;
+    }
+    return out;
+}
+
 function elementStyles(order) {
     const written = order.filter((o) => hasMarkup(o.element));
     if (!written.length) return '';
     const shapes = written.filter((o) => o.element.kind !== 'text');
     const texts = written.filter((o) => o.element.kind === 'text');
     const rules = (list) => list.map((o) => `
-        .${o.cls} {${elementCss(o.element)}}`).join('');
+        .${o.cls} {${elementCss(o.element)}}${holdsText(o.element) ? `
+        .${groupTextClass(o.cls)} {${groupTextCss(o.element)}}` : ''}`).join('');
     return (shapes.length ? `
         <!-- element -->${rules(shapes)}` : '')
         + (texts.length ? `
@@ -239,7 +329,7 @@ function elementGroups(order) {
         const { x, y } = elementOffset(o.element);
         const move = x || y ? ` transform="translate(${f2(x)} ${f2(y)})"` : '';
         return `            <g class="${o.cls}"${move}>
-                ${o.element.markup.trim()}
+                ${holdsText(o.element) ? wrapTexts(o.element.markup.trim(), o.cls) : o.element.markup.trim()}
             </g>
 `;
     }).join('');

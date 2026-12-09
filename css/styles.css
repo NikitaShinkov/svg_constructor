@@ -730,6 +730,10 @@ body.is_resizing {
 .element_block.is_removed .es_head,
 .element_block.is_removed .es_row { display: none; }
 
+/* A group's texts are edited in its code: the one-line text field is for a
+   single text. */
+.element_block.is_group .es_content { display: none; }
+
 /* The blocks above the lists stand 14px apart, closer than the 24px the sidebar
    keeps between its other parts. Whichever of them are on show are always next
    to each other, so every one after the first one on show comes up by the

@@ -35,8 +35,14 @@ Illustrator, Figma) into an svg file in the format of the KOMPAKS application.
   to a new place, add, delete) but have a single order, so no sort button, and
   an open row holds the element's code alone. All of an element's paint is in
   a class of its own (`.g0`, `.t0`, ...): grey `#808080` with a 2px `#808080`
-  stroke for a shape, and `#808080` Arial 32px for a text, unless the source
-  file set its own fill, stroke or font size;
+  stroke for a shape, and `#808080` Arial 32px for a text. The colour is
+  always that grey; the source file decides whether there is a fill or a
+  stroke, and its opacity, width, dashes and font size;
+* grouping elements: Shift and a click picks several elements or texts in the
+  drawing, Ctrl+G makes them one group - one row, `gN`, holding the code of all
+  of them - and Ctrl+Shift+G takes a group apart again. A group's fill and
+  stroke paint its shapes and the text block its texts, whose colour follows
+  the fill until it is set by hand;
 * editing an element: while one is open, blocks above the lists set its
   position (X and Y, moved with the arrow keys too, and lined up with other
   elements, indicators or a subject with Alt and a letter), and its paint - the
@@ -125,8 +131,10 @@ the document, not the object being moved inside it.
 The indicators, the states and the reserve hatch are all built from the
 template - there is no need to look for them in the source file. Fill and stroke
 properties of the subjects are not kept: only their geometry is taken. The
-elements are the one place the source's own paint survives, and even there it
-is moved out of the markup into the element's class.
+elements keep a little of the source's paint - whether they have a fill and a
+stroke, and the opacity, width, dashes and font size - but not its colours,
+which are always the default grey, and even that is moved out of the markup
+into the element's class.
 
 The elements go where the static template has always kept its background: one
 `<g class="gN">` or `<g class="tN">` each inside `<defs>` ->

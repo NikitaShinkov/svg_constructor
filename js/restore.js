@@ -120,6 +120,26 @@ function classRule(style, cls) {
     return out;
 }
 
+/** An element's paint, out of the declarations of its class. */
+function readPaint(rule, kind) {
+    const css = {};
+    const number = (v) => num(v, undefined);
+    if (rule.fill !== undefined) css.fill = rule.fill;
+    if (rule['fill-opacity'] !== undefined) css.fillOpacity = number(rule['fill-opacity']);
+    if (rule.stroke !== undefined) css.stroke = rule.stroke;
+    if (rule['stroke-opacity'] !== undefined) css.strokeOpacity = number(rule['stroke-opacity']);
+    if (rule['stroke-width'] !== undefined) css.strokeWidth = number(rule['stroke-width']);
+    if (rule['stroke-dasharray'] !== undefined) {
+        const parts = rule['stroke-dasharray'].split(/[\s,]+/).map((v) => num(v, NaN)).filter(Number.isFinite);
+        if (parts.length) css.strokeDash = [parts[0], parts.length > 1 ? parts[1] : parts[0]];
+    }
+    if (kind === 'text') {
+        css.fontSize = num(rule['font-size'], TEXT_STYLE.fontSize);
+        if (rule['text-anchor']) css.textAnchor = rule['text-anchor'];
+    }
+    return css;
+}
+
 /**
  * The elements - everything in the drawing that is not a subject - read back
  * out of background_elem: one group each, `gN` for a shape and `tN` for a
@@ -138,27 +158,26 @@ function readElements(doc, text, style) {
         const kind = m[1] === 't' ? 'text' : 'shape';
         const raw = groupInner(text, m[0], 'class');
         const ser = new XMLSerializer();
-        const markup = raw !== null
+        let markup = raw !== null
             ? raw.trim()
             : Array.from(g.children).map((c) => ser.serializeToString(c)).join('');
 
-        const rule = classRule(style, m[0]);
-        const css = {};
-        const number = (v) => num(v, undefined);
-        if (rule.fill !== undefined) css.fill = rule.fill;
-        if (rule['fill-opacity'] !== undefined) css.fillOpacity = number(rule['fill-opacity']);
-        if (rule.stroke !== undefined) css.stroke = rule.stroke;
-        if (rule['stroke-opacity'] !== undefined) css.strokeOpacity = number(rule['stroke-opacity']);
-        if (rule['stroke-width'] !== undefined) css.strokeWidth = number(rule['stroke-width']);
-        if (rule['stroke-dasharray'] !== undefined) {
-            const parts = rule['stroke-dasharray'].split(/[\s,]+/).map((v) => num(v, NaN)).filter(Number.isFinite);
-            if (parts.length) css.strokeDash = [parts[0], parts.length > 1 ? parts[1] : parts[0]];
+        // A group holding text wraps each of its texts in the group's text
+        // class; taken off again, the markup is what was typed.
+        const textCls = `${m[0]}_t`;
+        let textStyle;
+        if (kind === 'shape' && markup.includes(`<g class="${textCls}">`)) {
+            markup = markup.replace(new RegExp(`<g class="${textCls}">([\\s\\S]*?)</g>`, 'g'), '$1');
+            textStyle = readPaint(classRule(style, textCls), 'text');
+            // What only stops the group's own paint from reaching the texts is
+            // written again by the builder, and is not the texts' own.
+            if (textStyle.stroke === 'none') delete textStyle.stroke;
+            if (textStyle.fillOpacity === 1) delete textStyle.fillOpacity;
+            if (textStyle.strokeOpacity === 1) delete textStyle.strokeOpacity;
         }
-        if (kind === 'text') {
-            css.fontSize = num(rule['font-size'], TEXT_STYLE.fontSize);
-            if (rule['text-anchor']) css.textAnchor = rule['text-anchor'];
-        }
-        const element = makeElement(kind, markup, css);
+
+        const css = readPaint(classRule(style, m[0]), kind);
+        const element = makeElement(kind, markup, css, textStyle);
         // Moved elements carry the move on their group, which is read back
         // as the offset the position fields show.
         const move = /translate\(\s*([-\d.eE+]+)[\s,]+([-\d.eE+]+)/.exec(g.getAttribute('transform') || '');

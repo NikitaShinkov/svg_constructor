@@ -6,7 +6,7 @@ import {
 import { restoreDocument } from './restore.js';
 import {
     buildSvg, computeLayout, PARAMS, clickArea, indicatorOffsets, INDICATOR_KEYS,
-    isStatic, alignArea, STATIC_DOC, elementOrder, elementBox, elementOffset,
+    isStatic, alignArea, STATIC_DOC, elementOrder, elementBox, elementOffset, splitParts, holdsText,
 } from './template.js';
 import { INDICATOR_SIZES } from './indicators.js';
 
@@ -123,6 +123,18 @@ function layoutNow() {
 }
 
 /** Shapes before text, each kind keeping its own order. */
+/**
+ * Measures an element again, after its markup or its paint changed. A
+ * measurement that fails - half-typed markup - leaves the last good one.
+ */
+function remeasure(element) {
+    const measured = measureElement(element.markup, element.style, element.kind, element.textStyle);
+    if (measured) {
+        element.bbox = measured.bbox;
+        element.text = measured.text;
+    }
+}
+
 function shapesFirst(elements) {
     return elements.filter((e) => e.kind !== 'text').concat(elements.filter((e) => e.kind === 'text'));
 }
@@ -1696,12 +1708,11 @@ function elementField(element, index) {
         // is only measured to keep the document round it - a measurement that
         // fails leaves the last good one standing.
         element.markup = area.value;
-        const measured = measureElement(area.value, element.style, element.kind);
-        if (measured) {
-            element.bbox = measured.bbox;
-            element.text = measured.text;
-        }
+        remeasure(element);
         rebuild();
+        // Text typed into a group, or taken out of it, brings the text block
+        // with it or takes it away.
+        renderElementSettings();
     });
 
     wrap.appendChild(area);
@@ -1771,23 +1782,31 @@ function openElement() {
     return state.elements.findIndex((e) => e.isOpen);
 }
 
-/** Changes an element's paint; a key set to undefined is taken out of its class. */
-function setElementStyle(index, changes) {
+/**
+ * Changes an element's paint; a key set to undefined is taken out of its
+ * class. `target` is `textStyle` for the texts of a group, which are painted
+ * apart from its shapes.
+ */
+function setElementStyle(index, changes, target = 'style') {
     const element = state.elements[index];
     if (!element) return;
-    const style = { ...element.style };
-    for (const [key, value] of Object.entries(changes)) {
-        if (value === undefined) delete style[key];
-        else style[key] = value;
+    const apply = (key, wanted) => {
+        const style = { ...(element[key] || {}) };
+        for (const [k, v] of Object.entries(wanted)) {
+            if (v === undefined) delete style[k];
+            else style[k] = v;
+        }
+        element[key] = style;
+    };
+    apply(target, changes);
+    // The texts of a group take the group's fill colour along with it, until
+    // a colour of their own is given them.
+    if (target === 'style' && element.textStyle && element.textLinked !== false && hasPaint(changes.fill)) {
+        apply('textStyle', { fill: changes.fill });
     }
-    element.style = style;
     // A wider stroke or a bigger font takes more room, and the document and
     // the highlight are measured on it.
-    const measured = measureElement(element.markup, style, element.kind);
-    if (measured) {
-        element.bbox = measured.bbox;
-        element.text = measured.text;
-    }
+    remeasure(element);
     rebuild();
 }
 
@@ -1887,10 +1906,25 @@ function hexField(input, get, set) {
 const elementFields = [];
 
 /** The swatch, the hex and the opacity of one block. */
+/** Which of an element's paints a block edits: a group's texts have their own. */
+function paintTarget(part, element) {
+    return part === 'text' && element && element.kind !== 'text' ? 'textStyle' : 'style';
+}
+
 function paintFields(block, part) {
     const keys = PAINT_KEYS[part];
-    const style = () => (state.elements[openElement()] || {}).style || {};
-    const apply = (changes) => setElementStyle(openElement(), changes);
+    const style = () => {
+        const element = state.elements[openElement()];
+        return (element && element[paintTarget(part, element)]) || {};
+    };
+    const apply = (changes) => {
+        const element = state.elements[openElement()];
+        if (!element) return;
+        const target = paintTarget(part, element);
+        // A colour given to a group's texts is theirs from then on.
+        if (target === 'textStyle' && changes[keys.color] !== undefined) element.textLinked = false;
+        setElementStyle(openElement(), changes, target);
+    };
     const hexOf = () => {
         const v = style()[keys.color];
         return hasPaint(v) ? String(v).replace(/^#/, '').toUpperCase() : '';
@@ -1974,8 +2008,17 @@ paintFields(elementUi.text, 'text');
         });
         elementFields.push(show);
     }
-    elementFields.push(valueField(field('size', elementUi.text), () => style().fontSize ?? TEXT_STYLE.fontSize,
-        (v) => apply({ fontSize: v }), { decimal: true, min: 1, max: 999 }));
+    {
+        const textStyle = () => {
+            const element = state.elements[openElement()];
+            return (element && element[paintTarget('text', element)]) || {};
+        };
+        elementFields.push(valueField(field('size', elementUi.text), () => textStyle().fontSize ?? TEXT_STYLE.fontSize,
+            (v) => {
+                const element = state.elements[openElement()];
+                if (element) setElementStyle(openElement(), { fontSize: v }, paintTarget('text', element));
+            }, { decimal: true, min: 1, max: 999 }));
+    }
 
     // The position, as the indicators' fields do it: reaching for one picks
     // the element out, and the arrows step it.
@@ -2040,6 +2083,15 @@ paintFields(elementUi.text, 'text');
                 delete element.lastDash;
                 delete element.dashAuto;
             }
+            const element = state.elements[openElement()];
+            const target = paintTarget(part, element);
+            if (target === 'textStyle') {
+                // Back on the defaults, the texts follow the group's fill again.
+                element.textLinked = true;
+                const fill = hasPaint(element.style.fill) ? element.style.fill : PAINT_DEFAULTS.text.fill;
+                setElementStyle(openElement(), { ...PAINT_DEFAULTS.text, fill }, target);
+                return;
+            }
             if (action === 'delete') apply(PAINT_REMOVED[part]);
             else apply(PAINT_DEFAULTS[part]);
         });
@@ -2083,11 +2135,7 @@ function withText(markup, value) {
 function setElementMarkup(index, markup) {
     const element = state.elements[index];
     element.markup = markup;
-    const measured = measureElement(markup, element.style, element.kind);
-    if (measured) {
-        element.bbox = measured.bbox;
-        element.text = measured.text;
-    }
+    remeasure(element);
     const row = elementOrder(state.elements).findIndex((o) => o.element === element);
     const area = ui.elList.querySelector(`.sub_block[data-index="${row}"] textarea`);
     if (area && area.value !== markup) {
@@ -2107,11 +2155,24 @@ function renderElementSettings() {
     const i = openElement();
     const element = state.elements[i];
     const on = !!element && hasContent();
-    const text = on && element.kind === 'text';
+    // A group shows the blocks of what it holds: fill and stroke for its
+    // shapes, the text block for its texts, both when it holds both. A shape
+    // element with nothing typed into it yet is a shape.
+    const parts = on ? (splitParts(element.markup) || []) : [];
+    const single = on && element.kind === 'text';
+    const texts = single || (on && parts.some((p) => p.kind === 'text'));
+    const shapes = on && !single && (parts.some((p) => p.kind !== 'text') || !texts);
+    if (texts && !single && !element.textStyle) {
+        element.textStyle = { ...TEXT_STYLE };
+        element.textLinked = true;
+    }
     elementUi.position.classList.toggle('is_on', on);
-    elementUi.fill.classList.toggle('is_on', on && !text);
-    elementUi.stroke.classList.toggle('is_on', on && !text);
-    elementUi.text.classList.toggle('is_on', text);
+    elementUi.fill.classList.toggle('is_on', shapes);
+    elementUi.stroke.classList.toggle('is_on', shapes);
+    elementUi.text.classList.toggle('is_on', texts);
+    // What a text says is one line, so a group's several texts are edited in
+    // its code rather than here.
+    elementUi.text.classList.toggle('is_group', texts && !single);
     if (!on) return;
     const s = element.style || {};
     elementUi.fill.classList.toggle('is_removed', !hasPaint(s.fill));
@@ -2120,6 +2181,157 @@ function renderElementSettings() {
     elementUi.positionFields.classList.toggle('is_selected', state.indicators.some((p) => p.element === i));
     showElementFields();
 }
+
+// ---------------------------------------------------------------- grouping
+
+// Ctrl+G puts the elements picked out in the drawing into one group: one row,
+// one `gN`, the code of all of them, and one set of paint for its shapes and
+// another for its texts. Ctrl+Shift+G takes a group apart again, each piece
+// keeping the paint it had in the group. A group is nothing more than a shape
+// element whose code holds several parts, or text: the file says so by itself,
+// and a group typed into a row by hand is one as well.
+
+/** True for an element that Ctrl+Shift+G can take apart. */
+function isGroup(element) {
+    if (!element || element.kind === 'text') return false;
+    const parts = splitParts(element.markup) || [];
+    return parts.length > 1 || parts.some((p) => p.kind === 'text');
+}
+
+const n2 = (v) => String(Math.round(v * 100) / 100);
+
+/**
+ * The markup with every top-level part moved by dx, dy: a translate put in
+ * front of the part's own transform, or given it as one. Moving the parts
+ * rather than the markup around them keeps each one what it was, so a group
+ * taken apart again gives back pieces that are where they were drawn.
+ */
+function movedMarkup(markup, dx, dy) {
+    const parts = splitParts(markup);
+    if (!parts || (!dx && !dy)) return markup;
+    let out = markup;
+    for (const p of parts.slice().reverse()) {
+        const open = /^<([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/.exec(p.markup);
+        if (!open) continue;
+        const move = `translate(${n2(dx)} ${n2(dy)})`;
+        const had = /\stransform\s*=\s*"([^"]*)"/.exec(open[2]);
+        const attrs = had
+            ? open[2].replace(had[0], ` transform="${move} ${had[1]}"`)
+            : `${open[2]} transform="${move}"`;
+        const tag = `<${open[1]}${attrs}${open[3]}>`;
+        out = out.slice(0, p.start) + tag + p.markup.slice(open[0].length) + out.slice(p.end);
+    }
+    return out;
+}
+
+/** The elements picked out in the drawing, by their place in the list. */
+function pickedElements() {
+    return [...new Set(state.indicators.filter(isElementPick).map((p) => p.element))]
+        .filter((i) => hasMarkupEl(state.elements[i]))
+        .sort((a, b) => a - b);
+}
+
+const hasMarkupEl = (e) => !!(e && (e.markup || '').trim());
+
+/** Paint for the texts of a group, without what only kept a parent's out. */
+function ownTextStyle(style) {
+    const s = { ...(style || TEXT_STYLE) };
+    if (s.stroke === 'none') delete s.stroke;
+    if (s.fillOpacity === 1) delete s.fillOpacity;
+    if (s.strokeOpacity === 1) delete s.strokeOpacity;
+    return s;
+}
+
+function groupElements(indices) {
+    if (indices.length < 2) return;
+    const members = indices.map((i) => state.elements[i]);
+    // The group stands where the first of them was moved to; the others keep
+    // their places by carrying the difference in their own markup.
+    const at = elementOffset(members[0]);
+    const markup = members.map((e) => {
+        const o = elementOffset(e);
+        return movedMarkup(e.markup.trim(), o.x - at.x, o.y - at.y);
+    }).join('\n');
+    // One paint for the shapes, the first shape's; one for the texts, the
+    // first text's.
+    const shape = members.find((e) => e.kind !== 'text' && (splitParts(e.markup) || []).some((p) => p.kind !== 'text'));
+    const style = shape ? { ...shape.style } : { fill: 'none', stroke: 'none' };
+    const textOwner = members.find((e) => e.kind === 'text' || e.textStyle);
+    const textStyle = textOwner
+        ? ownTextStyle(textOwner.kind === 'text' ? textOwner.style : textOwner.textStyle)
+        : undefined;
+    const group = makeElement('shape', markup, style, textStyle);
+    group.offset = { ...at };
+    if (textStyle) group.textLinked = true;
+    group.isOpen = true;
+
+    // Among the shapes, where the first shape of them was; after them all if
+    // the group is made of texts alone.
+    const chosen = new Set(indices);
+    const rest = state.elements.filter((e, i) => !chosen.has(i));
+    const firstShape = indices.find((i) => state.elements[i].kind !== 'text');
+    const before = firstShape === undefined
+        ? rest.filter((e) => e.kind !== 'text').length
+        : state.elements.slice(0, firstShape).filter((e, i) => !chosen.has(i) && e.kind !== 'text').length;
+    rest.forEach((e) => { e.isOpen = false; });
+    rest.splice(before, 0, group);
+    replaceElements(shapesFirst(rest), [group]);
+}
+
+function ungroupElement(index) {
+    const group = state.elements[index];
+    const parts = splitParts(group.markup);
+    if (!parts || !isGroup(group)) return;
+    const textStyle = ownTextStyle(group.textStyle);
+    const pieces = parts.map((p) => {
+        const e = p.kind === 'text'
+            ? makeElement('text', p.markup, { ...textStyle })
+            : makeElement('shape', p.markup, { ...group.style });
+        e.offset = { ...elementOffset(group) };
+        return e;
+    });
+    // The shapes take the group's place; the texts go after the other texts.
+    const rest = state.elements.slice();
+    rest.splice(index, 1, ...pieces.filter((e) => e.kind !== 'text'));
+    rest.push(...pieces.filter((e) => e.kind === 'text'));
+    rest.forEach((e) => { e.isOpen = false; });
+    pieces[0].isOpen = true;
+    replaceElements(shapesFirst(rest), pieces);
+}
+
+/** A new list of elements, with `picked` picked out in the drawing. */
+function replaceElements(list, picked) {
+    state.subjects.forEach((s) => { s.isOpen = false; });
+    state.elements = list;
+    state.indicators = picked.map((e) => ({ element: list.indexOf(e) }));
+    state.elHover = -1;
+    state.undo = null;      // the list changed; nothing before it can be put back
+    forgetGuide();
+    rebuild();
+    renderSubList();
+    renderElList();
+    paintHighlights();
+}
+
+window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyG') return;
+    // The browser's find-next is not wanted here, in a field or out of one.
+    e.preventDefault();
+    if (e.target && e.target.closest && e.target.closest('input, textarea')) return;
+    if (e.shiftKey) {
+        const picked = pickedElements().filter((i) => isGroup(state.elements[i]));
+        const open = openElement();
+        const groups = picked.length ? picked : (isGroup(state.elements[open]) ? [open] : []);
+        // From the last, so the places of the others do not move under it.
+        if (groups.length === 1) ungroupElement(groups[0]);
+        else if (groups.length > 1) {
+            const kept = groups.map((i) => state.elements[i]);
+            for (const g of kept.reverse()) ungroupElement(state.elements.indexOf(g));
+        }
+        return;
+    }
+    groupElements(pickedElements());
+});
 
 // ---------------------------------------------------------------- reordering
 

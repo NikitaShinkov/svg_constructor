@@ -470,16 +470,19 @@ const round2 = (v) => Math.round(v * 100) / 100;
 
 /**
  * The paint of one element: the defaults, with whatever the file set for
- * itself put in their place.
+ * itself put in their place - except the colour. Every element is drawn in the
+ * default grey, so what the source decides is only whether there is a fill or
+ * a stroke at all, and how it is drawn: its opacity, width and dashes.
  */
 function elementStyle(kind, paint) {
     const style = kind === 'text' ? { ...TEXT_STYLE } : { ...ELEMENT_STYLE };
     if (!paint) return style;
+    const grey = kind === 'text' ? TEXT_STYLE.fill : ELEMENT_STYLE.fill;
     const take = (key, opacityKey) => {
         if (!paint.given[key]) return;
         const c = cssColor(paint[key]);
         if (!c) return;
-        style[key] = c.color;
+        style[key] = c.color === 'none' ? 'none' : grey;
         if (c.opacity !== undefined) style[opacityKey] = c.opacity;
     };
     take('fill', 'fillOpacity');
@@ -558,12 +561,14 @@ function textElement(t) {
 }
 
 /** An element as the app keeps it: its markup, its paint, and where it is. */
-export function makeElement(kind, markup, style) {
-    const measured = measureElement(markup, style, kind);
+export function makeElement(kind, markup, style, textStyle) {
+    const measured = measureElement(markup, style, kind, textStyle);
     return {
         kind,
         markup,
         style,
+        // The paint of the texts in a group; a single text keeps its own in style.
+        ...(textStyle ? { textStyle } : {}),
         bbox: measured ? measured.bbox : null,
         text: measured ? measured.text : '',
         // Moved from where the markup puts it; a translate on its group.
@@ -595,20 +600,31 @@ function textWidth(text, fontSize) {
  * @returns {{bbox: object|null, text: string}|null} null while the markup does
  *   not parse, so the caller can keep the last good measurement.
  */
-export function measureElement(markup, style, kind) {
+export function measureElement(markup, style, kind, textStyle) {
     const s = style || {};
     const source = (markup || '').trim();
     if (!source) return { bbox: null, text: '' };
 
     if (kind !== 'text') {
+        // A group may hold text as well as shapes: the shapes are measured
+        // with the group's paint, the texts with the paint of its texts.
+        const hasText = /<text\b/i.test(source);
         const geom = parseGeometryFragment(source);
-        if (!geom) return null;
-        const b = geom.bbox;
-        const grow = s.stroke && s.stroke !== 'none' ? (Number(s.strokeWidth) || 0) / 2 : 0;
-        return {
-            bbox: b ? { x: b.x - grow, y: b.y - grow, w: b.w + 2 * grow, h: b.h + 2 * grow } : null,
-            text: '',
-        };
+        if (!geom && !hasText) return null;
+        const boxes = [];
+        if (geom && geom.bbox) {
+            const b = geom.bbox;
+            const grow = s.stroke && s.stroke !== 'none' ? (Number(s.strokeWidth) || 0) / 2 : 0;
+            boxes.push({ x: b.x - grow, y: b.y - grow, w: b.w + 2 * grow, h: b.h + 2 * grow });
+        }
+        let text = '';
+        if (hasText) {
+            const t = measureElement(source, textStyle || TEXT_STYLE, 'text');
+            if (!t) return null;
+            if (t.bbox) boxes.push(t.bbox);
+            text = t.text;
+        }
+        return { bbox: boxes.length ? unionOf(boxes) : null, text };
     }
 
     const doc = new DOMParser().parseFromString(

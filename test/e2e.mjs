@@ -3775,6 +3775,8 @@ try {
 
     // ---- elements: everything that is not a subject --------------------------
 
+    // Every element is drawn grey: the source decides only whether it has a
+    // fill or a stroke, and how wide and how opaque.
     // A draft with two named subjects and, outside them, a stroked line, a group
     // holding a styled rect and an unstyled circle, a hidden path, and two
     // texts - one styled by a class, one not at all.
@@ -3829,10 +3831,10 @@ try {
     })()`;
     await step('every element is a group of its own, its paint in its class', elementFile, {
         classes: 'g0,g1,g2,t0,t1',
-        g0: 'fill:none;stroke:#0000FF;stroke-width:3',
-        g1: 'fill:#00FF00;stroke:#000000;stroke-width:4',
+        g0: 'fill:none;stroke:#808080;stroke-width:3',
+        g1: 'fill:#808080;stroke:#808080;stroke-width:4',
         g2: 'fill:#808080;stroke:#808080;stroke-width:2',
-        t0: 'fill:#FF0000;font-family:"Arial";font-size:24px',
+        t0: 'fill:#808080;font-family:"Arial";font-size:24px',
         t1: 'fill:#808080;font-family:"Arial";font-size:32px',
         inline: 0,
         markup: '<path d="M20,220h320"></path> | <rect x="400" y="20" width="60" height="40"></rect> | '
@@ -4078,8 +4080,8 @@ try {
         stroke: ${esFields('element_settings_stroke')},
         swatch: getComputedStyle(document.querySelector('#element_settings_fill .color_picker')).backgroundColor,
     }))()`, {
-        position: '0,0', fill: '00FF00,100%', stroke: '000000,100%,4',
-        swatch: 'rgb(0, 255, 0)',
+        position: '0,0', fill: '808080,100%', stroke: '808080,100%,4',
+        swatch: 'rgb(128, 128, 128)',
     });
 
     // Typing into a field: no validation, the file follows at once.
@@ -4116,14 +4118,14 @@ try {
     await step('and the % comes back when the field is left', `(() => ({
         field: document.querySelector('#element_settings_fill [data-field="opacity"]').value,
         rule: ${rule('g1')},
-    }))()`, { field: '50%', rule: 'fill:#00FF00;fill-opacity:0.5;stroke:#000000;stroke-width:4' });
+    }))()`, { field: '50%', rule: 'fill:#808080;fill-opacity:0.5;stroke:#808080;stroke-width:4' });
 
     await typeInto('#element_settings_fill [data-field="hex"]', 'ff8800');
     await blurAll();
     await step('six hex digits change the colour', `(() => ({
         field: document.querySelector('#element_settings_fill [data-field="hex"]').value,
         rule: ${rule('g1')},
-    }))()`, { field: 'FF8800', rule: 'fill:#FF8800;fill-opacity:0.5;stroke:#000000;stroke-width:4' });
+    }))()`, { field: 'FF8800', rule: 'fill:#FF8800;fill-opacity:0.5;stroke:#808080;stroke-width:4' });
 
     // Taking the fill away leaves the head and the button that adds it back.
     await session.evaluate(`document.querySelector('#element_settings_fill [data-action="delete"]').click()`);
@@ -4133,13 +4135,13 @@ try {
         removed: document.getElementById('element_settings_fill').classList.contains('is_removed'),
         row: getComputedStyle(document.querySelector('#element_settings_fill .es_row')).display,
         add: getComputedStyle(document.querySelector('#element_settings_fill .es_add_head')).display,
-    }))()`, { rule: 'fill:none;stroke:#000000;stroke-width:4', removed: true, row: 'none', add: 'flex' });
+    }))()`, { rule: 'fill:none;stroke:#808080;stroke-width:4', removed: true, row: 'none', add: 'flex' });
     await session.evaluate(`document.querySelector('#element_settings_fill [data-action="add"]').click()`);
     await sleep(150);
     await step('and adding it back gives it the defaults', `(() => ({
         rule: ${rule('g1')},
         fields: ${esFields('element_settings_fill')},
-    }))()`, { rule: 'fill:#808080;stroke:#000000;stroke-width:4', fields: '808080,100%' });
+    }))()`, { rule: 'fill:#808080;stroke:#808080;stroke-width:4', fields: '808080,100%' });
 
     // The line type: solid, or dashed with a dash and a gap of its own.
     await session.evaluate(`document.getElementById('stroke_type_button').click()`);
@@ -4150,17 +4152,17 @@ try {
         line: document.querySelector('#stroke_type_button line').getAttribute('stroke-dasharray'),
         width: document.querySelector('#stroke_type_button line').getAttribute('stroke-width'),
     }))()`, {
-        rule: 'fill:#808080;stroke:#000000;stroke-width:4;stroke-dasharray:8 8',
-        fields: '000000,100%,4,8,8', line: '8 8', width: '4',
+        rule: 'fill:#808080;stroke:#808080;stroke-width:4;stroke-dasharray:8 8',
+        fields: '808080,100%,4,8,8', line: '8 8', width: '4',
     });
     await typeInto('#element_settings_stroke [data-field="width"]', '3');
     await blurAll();
     await step('untouched, the dashes follow the width', rule('g1'),
-        'fill:#808080;stroke:#000000;stroke-width:3;stroke-dasharray:6 6');
+        'fill:#808080;stroke:#808080;stroke-width:3;stroke-dasharray:6 6');
     await typeInto('#element_settings_stroke [data-field="dash"]', '10');
     await blurAll();
     await step('the first dash field typed into takes the other along', rule('g1'),
-        'fill:#808080;stroke:#000000;stroke-width:3;stroke-dasharray:10 10');
+        'fill:#808080;stroke:#808080;stroke-width:3;stroke-dasharray:10 10');
     await typeInto('#element_settings_stroke [data-field="gap"]', '4');
     await typeInto('#element_settings_stroke [data-field="dash"]', '12');
     await typeInto('#element_settings_stroke [data-field="width"]', '2');
@@ -4169,7 +4171,7 @@ try {
         rule: ${rule('g1')},
         line: document.querySelector('#stroke_type_button line').getAttribute('stroke-dasharray'),
         width: document.querySelector('#stroke_type_button line').getAttribute('stroke-width'),
-    }))()`, { rule: 'fill:#808080;stroke:#000000;stroke-width:2;stroke-dasharray:12 4', line: '12 4', width: '2' });
+    }))()`, { rule: 'fill:#808080;stroke:#808080;stroke-width:2;stroke-dasharray:12 4', line: '12 4', width: '2' });
 
     // Read back: the move and the dashes are in the file, so they come back.
     await step('an element moved and dashed reads back as it was written', `(async () => {
@@ -4190,7 +4192,7 @@ try {
     await step('pressed again, the line is solid and the dash fields go', `(() => ({
         rule: ${rule('g1')},
         fields: ${esFields('element_settings_stroke')},
-    }))()`, { rule: 'fill:#808080;stroke:#000000;stroke-width:2', fields: '000000,100%,2' });
+    }))()`, { rule: 'fill:#808080;stroke:#808080;stroke-width:2', fields: '808080,100%,2' });
     await session.evaluate(`document.querySelector('#element_settings_stroke [data-action="delete"]').click()`);
     await sleep(150);
     await step('deleting the stroke takes it off', `(() => ({
@@ -4301,6 +4303,125 @@ try {
     await blurAll();
     await step('typing a size changes the font size in its class', rule('t0'),
         'fill:#808080;font-family:"Arial";font-size:40px');
+
+    // ---- grouping: Shift picks several, Ctrl+G makes one row of them ---------
+
+    // The circle is moved first, so that grouping has a move to carry.
+    await session.evaluate(`document.querySelectorAll('#el_list .sub_num')[2].click()`);
+    await sleep(150);
+    await typeInto('#el_pos_x', '10');
+    await blurAll();
+    const clickEl = async (i, modifiers = 0) => {
+        const at = await session.evaluate(elCentre(i));
+        await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, pointerType: 'mouse' });
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await session.send('Input.dispatchMouseEvent', {
+                type, x: at.x, y: at.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0,
+                clickCount: 1, modifiers, pointerType: 'mouse',
+            });
+        }
+        await sleep(150);
+    };
+    const ctrlG = async (shift) => {
+        await blurAll();
+        for (const type of ['rawKeyDown', 'keyUp']) {
+            await session.send('Input.dispatchKeyEvent', {
+                type, key: shift ? 'G' : 'g', code: 'KeyG', windowsVirtualKeyCode: 71, modifiers: shift ? 10 : 2,
+            });
+        }
+        await sleep(300);
+    };
+    await clickEl(1);
+    await clickEl(2, 8);
+    await clickEl(4, 8);
+    await step('Shift and a click picks out several elements, texts too', `(() => ({
+        lit: ${elLit},
+        open: [...document.querySelectorAll('#el_list .sub_block.is_open')].map(b => b.dataset.index).join(','),
+    }))()`, { lit: '1,2,4', open: '1' });
+
+    await ctrlG(false);
+    const groupRow = `document.querySelector('#el_list .sub_block.is_open textarea').value`;
+    await step('Ctrl+G leaves one row holding the code of all of them', `(() => ({
+        labels: ${elLabels},
+        open: [...document.querySelectorAll('#el_list .sub_block.is_open')].map(b => b.dataset.index).join(','),
+        code: ${groupRow},
+    }))()`, {
+        labels: 'g0,g1,t0',
+        open: '1',
+        code: '<rect x="400" y="20" width="60" height="40"></rect>\n'
+            + '<circle cx="430" cy="120" r="20" transform="translate(10 0)"></circle>\n'
+            + '<text x="20" y="300">Насос 2</text>',
+    });
+    await step('the group is one group in the file, its text in a class of its own', `(() => {
+        const g = document.querySelector('#preview_svg [id="background_elem"] g.g1');
+        return {
+            groups: [...document.querySelectorAll('#preview_svg [id="background_elem"] > g')].map(g => g.getAttribute('class')).join(','),
+            text: g.querySelectorAll(':scope > g.g1_t > text').length,
+            shapes: g.querySelectorAll(':scope > rect, :scope > circle').length,
+            g1: ${rule('g1')},
+            g1t: ${rule('g1_t')},
+        };
+    })()`, {
+        groups: 'g0,g1,t0', text: 1, shapes: 2,
+        g1: 'fill:#808080;stroke:#808080;stroke-width:2',
+        // The group's stroke would reach the text, and is stopped.
+        g1t: 'fill:#808080;stroke:none;font-family:"Arial";font-size:24px',
+    });
+    await step('a group of shapes and text shows fill, stroke and text, without the text field', blocks + `.position && (() => {
+        const on = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
+        return [on('element_settings_fill'), on('element_settings_stroke'), on('text_settings'),
+            getComputedStyle(document.querySelector('#text_settings .es_content')).display];
+    })()`, [true, true, true, 'none']);
+
+    await typeInto('#element_settings_fill [data-field="hex"]', 'FF0000');
+    await blurAll();
+    await step('the fill colour takes the texts along with it', `[${rule('g1')}, ${rule('g1_t')}]`, [
+        'fill:#FF0000;stroke:#808080;stroke-width:2',
+        'fill:#FF0000;stroke:none;font-family:"Arial";font-size:24px',
+    ]);
+    await typeInto('#text_settings [data-field="hex"]', '00FF00');
+    await typeInto('#text_settings [data-field="size"]', '20');
+    await blurAll();
+    await typeInto('#element_settings_fill [data-field="hex"]', '0000FF');
+    await blurAll();
+    await step('until the texts are given a colour of their own; their size is theirs alone', `[${rule('g1')}, ${rule('g1_t')}]`, [
+        'fill:#0000FF;stroke:#808080;stroke-width:2',
+        'fill:#00FF00;stroke:none;font-family:"Arial";font-size:20px',
+    ]);
+    await step('a group reads back as it was written', `(async () => {
+        const [{ restoreDocument }, { buildSvg }] = await Promise.all([
+            import('/js/restore.js'), import('/js/template.js')]);
+        const built = document.querySelector('#preview_svg').innerHTML.trim();
+        const back = restoreDocument(built);
+        const once = buildSvg(back.subjects, back.params, back.elements);
+        const again = restoreDocument(once);
+        return [back.elements.length, back.elements[1].markup === ${groupRow},
+            back.elements[1].textStyle.fill, once === buildSvg(again.subjects, again.params, again.elements)];
+    })()`, [3, true, '#00FF00', true]);
+
+    await ctrlG(true);
+    await step('Ctrl+Shift+G gives every piece its row back, with the paint it had', `(() => ({
+        labels: ${elLabels},
+        lit: ${elLit},
+        g1: ${rule('g1')}, g2: ${rule('g2')}, t1: ${rule('t1')},
+        circle: document.querySelector('#preview_svg [id="background_elem"] g.g2').innerHTML.trim(),
+        text: document.querySelector('#preview_svg [id="background_elem"] g.t1').innerHTML.trim(),
+    }))()`, {
+        labels: 'g0,g1,g2,t0,t1',
+        lit: '1,2,4',
+        g1: 'fill:#0000FF;stroke:#808080;stroke-width:2',
+        g2: 'fill:#0000FF;stroke:#808080;stroke-width:2',
+        t1: 'fill:#00FF00;font-family:"Arial";font-size:20px',
+        circle: '<circle cx="430" cy="120" r="20" transform="translate(10 0)"></circle>',
+        text: '<text x="20" y="300">Насос 2</text>',
+    });
+    await step('Ctrl+G does nothing of the browser\'s own', `(() => {
+        const ev = new KeyboardEvent('keydown', { code: 'KeyG', key: 'g', ctrlKey: true, cancelable: true, bubbles: true });
+        document.body.dispatchEvent(ev);
+        const shifted = new KeyboardEvent('keydown', { code: 'KeyG', key: 'G', ctrlKey: true, shiftKey: true, cancelable: true, bubbles: true });
+        document.body.dispatchEvent(shifted);
+        return [ev.defaultPrevented, shifted.defaultPrevented];
+    })()`, [true, true]);
 
     if (errors.length) {
         failures++;

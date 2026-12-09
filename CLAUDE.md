@@ -115,6 +115,7 @@ Live version: `https://nikitashinkov.github.io/svg_constructor/`
 | The first screen | While no field holds anything: one expanded `s0` in the list, a filled `upload_button`, `download_button` and `copy_button` hidden, a drop target in place of the preview, and the settings bar hidden too (there is nothing to set). As soon as a field holds text - or a file is loaded - the screen becomes the ordinary one |
 | Deleting a subject | The last subject cannot be deleted: with a single row, `delete_sub_button` is not drawn at all |
 | Elements | Every shape of a draft that is not a subject's fill or str, in a group or standing alone, and every text, is an **element**: one group per element, listed in «Элементы» (`#el_head` + `#el_list`, shown only while there are any). Both lists sit in one scrolling area, `#lists_scroll`, under the «Субъекты» head: the elements follow the last subject row with the same 8px as a head and its list, and the two scroll together - `#sub_list` and `#el_list` are only as tall as their rows, and centring a row, carrying one past the edge and clamping the row in hand all measure the shared area. Shapes are `g0`, `g1`, ... and texts `t0`, `t1`, ... - the name never carries the text itself - numbered separately, the texts always after the shapes. One order only, so no `sort_button`; a row carried with the pointer stays among its own kind. Otherwise the rows do what the subjects' do: open (an open row is the code field alone, no `fill`/`str` caption), light the element in the preview and the other way round, open on a click in the drawing, add after, delete (any of them - an element is optional). One thing is open at a time across both lists. Paint is **only** in the element's class (`.g0`, `.t0`): a shape is `fill:#808080;stroke:#808080;stroke-width:2` and a text `fill:#808080;font-family:"Arial";font-size:32px` unless the source set its own fill, stroke (and its width), or font size - nothing of it stays inline. Elements count towards the drawing's extent, and so towards the `viewBox`, the static alignment and the hatch |
+| Element settings | While an element is open, blocks of its own stand above the lists where the subject's click area and indicator blocks would (`element_block`, shown with `is_on`). All the blocks above the lists stand 14px apart, not the sidebar's 24 - a sibling rule pulls up every one on show after the first. Their fields are left-aligned, and the 60px ones of the design are 64. First, for every element, `element_settings_position`: X and Y, 0,0 to begin with, written into the file as `transform="translate(x y)"` on the element's group - an attribute, never a class, and left out at 0,0. Reaching for a field, opening the element or clicking it in the drawing puts it in the group the arrows move (1px, 10 with Shift), and Shift and a click adds indicators, other elements or a subject to that group; a subject is only something to line up on and never moves. Alt and a letter line the group up as they do the indicators, but on each member's own box, since an element is not a square. The reset button, R and Ctrl+Z work on the position as they do on a click area. Then, for a shape, `element_settings_fill` and `element_settings_stroke`; for a text, `text_settings` instead. Colour is six hex digits (three are widened on leaving the field) or the swatch's colour picker, which opens dark (`color-scheme: dark` on it) - the stroke's swatch is a 2px ring in the stroke's colour, empty inside, the others are filled; opacity is a whole number 0..100, its `%` shown only while the field is not being edited, and written as `fill-opacity`/`stroke-opacity` only below 100. The stroke adds its width and its type: `stroke_type_button` switches solid and dashed, and dashed shows a dash and a gap field and writes `stroke-dasharray`. Both start at twice the width and follow the width until one is typed into; the first one typed into takes the other with it, and typing into the other one after that sets them apart - until reset, add or delete on the stroke, which start all of that over. Turned off and on again, the line gets the dashes last typed, or twice the width; the button draws the line it stands for, its width capped at 12. A text adds a field with what it says, above the row, and its font size: the field replaces the text of its first `<text>` in the markup (a tspan keeps the first one, its position and all, and drops the rest), escaping `& < >`, and the code in its row follows. Delete on a fill or a stroke row writes `fill:none` / `stroke:none` and leaves the head with `add_sub_button` before it (the `element_settings_fill_add` design); add, and reset, put the defaults back (`#808080`, a 2px solid stroke, 32px text). All of it goes into the element's class. A change of stroke width or font size measures the element again |
 | Opening one of our own files | A file already in the KOMPAKS format is read back as it stands rather than detected: the same file comes out again, with every setting it was written with. Which of the two readings a file gets is decided by the file (`js/restore.js`, `isTemplateDocument`), never by the user, and **`detect.js` is not touched for it** - it answers a different question and answers it correctly |
 
 **A browser limitation:** saving into the source folder works in Chrome and Edge
@@ -244,7 +245,14 @@ the application yet. A dynamic drawing without elements has no
 * an element with nothing typed into it keeps its number in the list and is
   left out of the file;
 * elements belong to the drawing, so in a static file they move with the
-  object and carry no opposite move, unlike the caption.
+  object and carry no opposite move, unlike the caption;
+* an element moved in the app carries `transform="translate(x y)"` on its
+  `<g class="gN">`, an attribute and never a class, absent at 0,0 - so a file
+  with no element moved is what it was;
+* a class rule is `fill`, `fill-opacity`, `stroke`, `stroke-opacity`,
+  `stroke-width`, `stroke-dasharray`, then for a text `font-family` and
+  `font-size`; an opacity is there only below 1, the stroke's width and dashes
+  only while it has a colour.
 
 A text's rectangle is measured, not drawn: Arial's ascent and descent (0.905
 and 0.212 of the font size) and the width from a canvas `measureText`. A
@@ -431,7 +439,7 @@ guessed - every number is read back through the one formula that wrote it:
 | `topPadding` | the `translate` on the group around the layers, plus however far the `viewBox` starts above the artwork - a file written before the transform carried it there instead, and one of the two is always zero |
 | `bottomPadding` | what is left of the `viewBox` height once the artwork and the top offset are taken off it |
 | `alignH`, `alignV`, `alignMargin` | that same `translate`, in a static file: which of the nine alignments, with which margin, would have written it |
-| `elements` | the `<g class="gN">` / `<g class="tN">` children of `background_elem`, markup cut out of the text, paint from the `.gN` / `.tN` rule; other groups there (the static caption, a hand-drawn reference's `text_bg` or `bg_st`) are not elements |
+| `elements` | the `<g class="gN">` / `<g class="tN">` children of `background_elem`, markup cut out of the text, paint from the `.gN` / `.tN` rule (dashes from `stroke-dasharray`), the position from the `translate` on the group; other groups there (the static caption, a hand-drawn reference's `text_bg` or `bg_st`) are not elements |
 
 The two offsets are read out of a dynamic file only. A static one is a page of
 a fixed size with the object laid in an area of it, so it holds neither - the
@@ -610,6 +618,24 @@ scrolls, and squeezed it brings an element's row into view when the element is
 pointed at; the document holds every element; and the file reads back
 and rebuilds byte for byte as dynamic and as static.
 
+Then the element settings, on the same file. No block is there until an
+element is open; the rect gets position, fill and stroke, in that order and
+above the lists, holding what it is painted with. X typed in moves its group
+with a `translate`, the arrows move it on (1 and 10), an opacity shows no `%`
+while typed and gets it back on blur, six hex digits recolour it. Deleting the
+fill writes `fill:none` and leaves the add head; adding gives the default.
+The stroke type button makes the line dashed at twice its width (fields
+shown, the button's line dashed too); the dashes follow the width while
+untouched, the first field typed into takes the other along, the second sets
+them apart, and the file reads back with the move and the dashes. The blocks
+are checked for 14px apart, 64px hex and position fields, left-aligned text,
+the stroke's ring swatch and a dark picker. Pressed again it is
+solid; the stroke deleted and added back is the default. Shift and a click on
+a subject, then Alt+W, puts the element's top on the subject's and draws the
+guide; Ctrl+Z puts it back, and reset takes the translate away. A text gets
+the position and the text block; its text typed in reaches the file and the
+code in its row, escaped, and a size typed in changes its class.
+
 The two switch strips have a short section of their own at the very end: the
 label toggles, the gap between the switch and the label toggles, the switch
 still toggles once and not twice now that its click bubbles to the strip, a
@@ -685,8 +711,9 @@ file has a different one: its `layer_o` carries 10 more, on its rectangles.
    `background_elem` holds the caption «Источники АЭ» (static) and the elements
    (section 4, Elements). A hand-drawn static reference's own groups -
    `text_bg`, `bg_st`, `arrows`, several texts to a group - are not read back as
-   elements, and their classes are not written. Elements cannot be restyled in
-   the app: their paint comes from the source file or the defaults. Nested
+   elements, and their classes are not written. An element's paint is a
+   colour, an opacity, a stroke width, solid or dashed, and a font size -
+   nothing else (no gradients, no line caps, no font family but Arial). Nested
    tspans are flattened to their text, and a tspan's own paint or size is
    ignored in favour of its text's.
 7. `upload_button` and `download_button` are strictly the same width

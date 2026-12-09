@@ -6,7 +6,7 @@ import {
 import { restoreDocument } from './restore.js';
 import {
     buildSvg, computeLayout, PARAMS, clickArea, indicatorOffsets, INDICATOR_KEYS,
-    isStatic, alignArea, STATIC_DOC, elementOrder,
+    isStatic, alignArea, STATIC_DOC, elementOrder, elementBox, elementOffset,
 } from './template.js';
 import { INDICATOR_SIZES } from './indicators.js';
 
@@ -426,7 +426,7 @@ function renderHighlights() {
     // off the layers can mistake one for a subject.
     const elementsDrawn = [];
     state.elements.forEach((element, i) => {
-        const b = (element.markup || '').trim() && element.bbox;
+        const b = elementBox(element);
         if (!b || !(b.w > 0) || !(b.h > 0)) return;
         const tint = rect('hl_tint', b, -1);
         const outline = rect('hl_outline', b, -1);
@@ -597,6 +597,9 @@ function subjectHit(box, index) {
         e.stopPropagation();
         // The click that ends a border drag is not a click on the subject.
         if (edge.justDragged) return;
+        // With Shift, while a group is being gathered, the subject joins it as
+        // something to line up on: it stays where it is, the rest move to it.
+        if (e.shiftKey && state.indicators.length) { togglePick({ subject: index, anchor: true }); return; }
         toggleSubject(index);
     });
     return r;
@@ -616,6 +619,8 @@ function elementHit(box, i) {
     r.addEventListener('click', (e) => {
         e.stopPropagation();
         if (edge.justDragged) return;
+        // With Shift, while a group is being gathered, it joins the group.
+        if (e.shiftKey && state.indicators.length) { togglePick({ element: i }); return; }
         toggleElement(i);
     });
     return r;
@@ -706,7 +711,8 @@ function paintHighlights() {
         // An element is lit while it is pointed at or its row is open.
         if (r.dataset.el !== undefined) {
             const i = Number(r.dataset.el);
-            r.classList.toggle('is_on', state.elHover === i || !!(state.elements[i] || {}).isOpen);
+            r.classList.toggle('is_on', state.elHover === i || !!(state.elements[i] || {}).isOpen
+                || state.indicators.some((p) => p.element === i));
             continue;
         }
         const index = Number(r.dataset.index);
@@ -774,6 +780,7 @@ function paintHighlights() {
 
     renderClickArea();
     renderIndicators();
+    renderElementSettings();
 }
 
 /**
@@ -839,7 +846,9 @@ function toggleSubject(index) {
 /** Expands one element and closes everything else, subjects included. */
 function selectElement(index) {
     if (!state.elements[index]) return;
-    state.indicators = [];
+    // The element is picked out as well as opened, so the arrow keys move it
+    // and Shift gathers others to line it up with.
+    state.indicators = [{ element: index }];
     const hadSubject = state.subjects.some((s) => s.isOpen);
     state.subjects.forEach((s) => { s.isOpen = false; });
     state.elements.forEach((e, i) => { e.isOpen = i === index; });
@@ -902,12 +911,15 @@ ui.listWrap.addEventListener('click', (e) => {
 let gestures = 0;
 const nextGesture = () => `g${++gestures}`;
 
-/** A copy of what can be undone: the click areas and the indicator offsets. */
+/** A copy of what can be undone: click areas, indicator offsets, element positions. */
 function snapshot() {
-    return state.subjects.map((s) => ({
-        clickArea: { ...clickArea(s) },
-        indicators: JSON.parse(JSON.stringify(s.indicatorOffsets || {})),
-    }));
+    return {
+        subjects: state.subjects.map((s) => ({
+            clickArea: { ...clickArea(s) },
+            indicators: JSON.parse(JSON.stringify(s.indicatorOffsets || {})),
+        })),
+        elements: state.elements.map((e) => ({ ...elementOffset(e) })),
+    };
 }
 
 /** Keeps a step, unless the gesture that made it already has one kept. */
@@ -918,18 +930,21 @@ function keep(token, before) {
 
 function undo() {
     const step = state.undo;
-    // A subject added or taken away since leaves nothing to put back.
-    if (!step || step.before.length !== state.subjects.length) return;
+    // A subject or element added or taken away since leaves nothing to put back.
+    if (!step || step.before.subjects.length !== state.subjects.length
+        || step.before.elements.length !== state.elements.length) return;
     state.subjects.forEach((s, i) => {
-        s.clickArea = { ...step.before[i].clickArea };
-        s.indicatorOffsets = JSON.parse(JSON.stringify(step.before[i].indicators));
+        s.clickArea = { ...step.before.subjects[i].clickArea };
+        s.indicatorOffsets = JSON.parse(JSON.stringify(step.before.subjects[i].indicators));
     });
+    state.elements.forEach((e, i) => { e.offset = { ...step.before.elements[i] }; });
     state.undo = null;      // one step, and nothing to redo
     // A line drawn by an alignment that has just been undone says nothing.
     forgetGuide();
     rebuild();
     showClickFields();
     showIndicatorFields();
+    showElementFields();
 }
 
 /** Everything the selected subject has been given back, in one go. */
@@ -962,8 +977,16 @@ window.addEventListener('keydown', (e) => {
         return;
     }
     if (e.code === 'KeyR' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (!hasContent()) return;
         const index = selectedIndex();
-        if (index < 0 || !hasContent()) return;
+        // An element selected instead goes back to where its markup puts it.
+        if (index < 0) {
+            const at = openElement();
+            if (at < 0) return;
+            e.preventDefault();
+            setElementPosition(at, { x: 0, y: 0 });
+            return;
+        }
         e.preventDefault();
         resetSubject(index);
     }
@@ -1405,46 +1428,79 @@ const ALIGN = {
     KeyV: { axis: 'y', to: 'first' },    // one horizontal line through them
 };
 
+// The group holds three kinds of thing: an indicator ({subject, key}), an
+// element ({element}) and a subject ({subject, anchor: true}). Indicators and
+// elements move; a subject cannot, and is there to be lined up on.
+
+const isElementPick = (p) => p.element !== undefined;
+
+function samePick(a, b) {
+    return a.element === b.element && a.subject === b.subject
+        && a.key === b.key && !!a.anchor === !!b.anchor;
+}
+
+/** Shift and a click: into the group, or back out of it. */
+function togglePick(pick) {
+    const at = state.indicators.findIndex((p) => samePick(p, pick));
+    if (at >= 0) state.indicators.splice(at, 1);
+    else state.indicators.push(pick);
+    paintHighlights();
+}
+
+/** Where one member of the group is, in the drawing's coordinates. */
+function pickBox(p, layout) {
+    if (isElementPick(p)) return elementBox(state.elements[p.element]);
+    const f = layout.frames[p.subject];
+    if (!f || f.empty) return null;
+    if (p.anchor) return f.base;
+    const d = layout.p.indicatorDiameter * layout.p.indicatorScale;
+    return { ...f.indicators[p.key], w: d, h: d };
+}
+
+/** Moves one member of the group along one axis; a subject stays put. */
+function movePick(p, axis, delta, token) {
+    if (p.anchor) return;
+    if (isElementPick(p)) {
+        const e = state.elements[p.element];
+        if (e) setElementPosition(p.element, { [axis]: elementOffset(e)[axis] + delta }, token);
+        return;
+    }
+    const subject = state.subjects[p.subject];
+    if (subject) setOffset(p.subject, p.key, axis, indicatorOffsets(subject)[p.key][axis] + delta, token);
+}
+
 /**
- * Moves every picked indicator onto one line, and draws that line.
- * Every indicator is the same square, so lining up an edge and lining up a
- * middle are the same move - only the line drawn afterwards differs.
+ * Moves every movable member of the group onto one line, and draws that line:
+ * the outermost edge of the group for the four edges, the middle of the first
+ * one picked for the two middles. Indicators are all the same square, but the
+ * elements and subjects in a group are not, so each is lined up by its own edge
+ * or its own middle.
  */
 function alignIndicators(axis, to) {
     const group = state.indicators;
     if (group.length < 2) return;
     const layout = layoutNow();
-    const d = layout.p.indicatorDiameter * layout.p.indicatorScale;
-    const at = (p) => {
-        const f = layout.frames[p.subject];
-        return f && !f.empty ? f.indicators[p.key][axis] : null;
-    };
-
-    const places = group.map(at);
-    if (places.some((v) => v === null)) return;
-    const target = to === 'min' ? Math.min(...places)
-        : to === 'max' ? Math.max(...places)
-            : places[0];
+    const boxes = group.map((p) => pickBox(p, layout));
+    if (boxes.some((b) => !b)) return;
+    const size = (b) => (axis === 'x' ? b.w : b.h);
+    const line = (b) => (to === 'min' ? b[axis] : to === 'max' ? b[axis] + size(b) : b[axis] + size(b) / 2);
+    const target = to === 'min' ? Math.min(...boxes.map(line))
+        : to === 'max' ? Math.max(...boxes.map(line))
+            : line(boxes[0]);
 
     const gesture = nextGesture();      // the group lines up and undoes as one
     group.forEach((p, i) => {
-        if (places[i] === target) return;
-        const was = indicatorOffsets(state.subjects[p.subject])[p.key][axis];
-        setOffset(p.subject, p.key, axis, was + (target - places[i]), gesture);
+        const delta = target - line(boxes[i]);
+        if (Math.abs(delta) > 1e-9) movePick(p, axis, delta, gesture);
     });
 
-    // The line they were lined up on: the edge itself, or the middle.
-    state.guide = {
-        axis,
-        at: to === 'min' ? target : to === 'max' ? target + d : target + d / 2,
-        subject: -1,
-    };
+    state.guide = { axis, at: target, subject: -1 };
     paintHighlights();
 }
 
-// With indicators picked out in the drawing the arrows move them: 1px a press,
-// 10 with Shift, all of them at once. A field with the caret in it does its own
-// arrows. Alt and a letter lines the group up instead.
+// With indicators or elements picked out in the drawing the arrows move them:
+// 1px a press, 10 with Shift, all of them at once. A field with the caret in it
+// does its own arrows. Alt and a letter lines the group up instead.
 window.addEventListener('keydown', (e) => {
     if (!state.indicators.length) return;
     if (e.key === 'Escape') { putIndicatorsDown(); return; }
@@ -1465,10 +1521,7 @@ window.addEventListener('keydown', (e) => {
     // Moving them is done with: whatever line they were lined up on is history.
     forgetGuide();
     const gesture = nextGesture();      // one press, one step back
-    for (const p of state.indicators) {
-        setOffset(p.subject, p.key, axis,
-            indicatorOffsets(state.subjects[p.subject] || {})[p.key][axis] + step, gesture);
-    }
+    for (const p of state.indicators) movePick(p, axis, step, gesture);
 });
 
 /** The line an alignment left behind stays until something else is done. */
@@ -1495,9 +1548,14 @@ window.addEventListener('click', (e) => {
     if (!state.indicators.length) return;
     const target = e.target;
     if (!target || !target.closest) { putIndicatorsDown(); return; }
-    // The fields are the indicators' own, and reaching for one picks it out.
-    if (target.closest('.indicator_position_settings')) return;
-    if (!target.classList.contains('hl_ind')) putIndicatorsDown();
+    // The fields are the indicators' and the element's own, and reaching for
+    // one picks its owner out.
+    if (target.closest('.indicator_position_settings, .element_block')) return;
+    if (target.classList.contains('hl_ind')) return;
+    // An element decides for itself, and so does anything clicked with Shift:
+    // it joins or leaves the group rather than putting it down.
+    if (target.classList.contains('hl_hit') && (e.shiftKey || target.dataset.el !== undefined)) return;
+    putIndicatorsDown();
 }, true);
 
 // The five indicators of the selected subject go back to their corners. Only
@@ -1657,7 +1715,8 @@ function addElement(index) {
     state.elements.forEach((e) => { e.isOpen = false; });
     state.elements.splice(index + 1, 0, { ...makeElement(kind, '', style), isOpen: true });
     state.elHover = -1;
-    state.indicators = [];
+    state.indicators = [{ element: index + 1 }];
+    state.undo = null;
     rebuild();
     renderSubList();
     renderElList();
@@ -1666,8 +1725,400 @@ function addElement(index) {
 function removeElement(index) {
     state.elements.splice(index, 1);
     state.elHover = -1;
+    state.indicators = [];
+    state.undo = null;
     rebuild();
     renderElList();
+}
+
+// ---------------------------------------------------------------- element settings
+
+// The blocks above the lists while an element is selected: where it is, and how
+// it is painted. Everything but the position goes into the element's own class;
+// the position is a translate on its group (template.js).
+
+const elementUi = {
+    position: el('element_settings_position'),
+    positionFields: el('el_position_fields'),
+    fill: el('element_settings_fill'),
+    stroke: el('element_settings_stroke'),
+    text: el('text_settings'),
+    strokeType: el('stroke_type_button'),
+};
+
+// What a fill, a stroke or a text is given when it is added, or reset.
+const PAINT_DEFAULTS = {
+    fill: { fill: ELEMENT_STYLE.fill, fillOpacity: undefined },
+    stroke: { stroke: ELEMENT_STYLE.stroke, strokeOpacity: undefined, strokeWidth: ELEMENT_STYLE.strokeWidth, strokeDash: undefined },
+    text: { fill: TEXT_STYLE.fill, fillOpacity: undefined, fontSize: TEXT_STYLE.fontSize },
+};
+// And what taking a fill or a stroke away leaves.
+const PAINT_REMOVED = {
+    fill: { fill: 'none', fillOpacity: undefined },
+    stroke: { stroke: 'none', strokeOpacity: undefined, strokeWidth: undefined, strokeDash: undefined },
+};
+// Which colour and opacity each block edits.
+const PAINT_KEYS = {
+    fill: { color: 'fill', opacity: 'fillOpacity' },
+    stroke: { color: 'stroke', opacity: 'strokeOpacity' },
+    text: { color: 'fill', opacity: 'fillOpacity' },
+};
+
+const hasPaint = (v) => !!v && v !== 'none';
+
+/** The open element, or -1. */
+function openElement() {
+    return state.elements.findIndex((e) => e.isOpen);
+}
+
+/** Changes an element's paint; a key set to undefined is taken out of its class. */
+function setElementStyle(index, changes) {
+    const element = state.elements[index];
+    if (!element) return;
+    const style = { ...element.style };
+    for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) delete style[key];
+        else style[key] = value;
+    }
+    element.style = style;
+    // A wider stroke or a bigger font takes more room, and the document and
+    // the highlight are measured on it.
+    const measured = measureElement(element.markup, style, element.kind);
+    if (measured) {
+        element.bbox = measured.bbox;
+        element.text = measured.text;
+    }
+    rebuild();
+}
+
+/**
+ * Moves an element, one axis or both.
+ * @param {string} [token] the gesture this is a piece of, for the undo
+ */
+function setElementPosition(index, wanted, token) {
+    const element = state.elements[index];
+    if (!element) return;
+    const at = elementOffset(element);
+    const next = { ...at };
+    for (const axis of Object.keys(wanted)) {
+        next[axis] = Math.max(-MAX_BORDER, Math.min(MAX_BORDER, Math.round(wanted[axis])));
+    }
+    if (next.x === at.x && next.y === at.y) return;
+    const before = snapshot();
+    element.offset = next;
+    keep(token || nextGesture(), before);
+    rebuild();
+}
+
+/**
+ * A field holding one number: its unit shown only while it is not being
+ * edited, digits only (a point too where `decimal`, a leading minus where
+ * `signed`), the arrows stepping by 1 and by 10 with Shift. What is being typed
+ * is never overwritten from outside - only a step of the arrows rewrites it.
+ *
+ * @returns {(force?: boolean) => void} puts what `get` says into the field
+ */
+function valueField(input, get, set, { unit = '', decimal = false, signed = false, min = 0, max = 9999, onFocus } = {}) {
+    const allowed = new RegExp(`^[\\d${decimal ? '.' : ''}${signed ? '-' : ''}]+$`);
+    const clamp = (v) => Math.max(min, Math.min(max, v));
+    const show = (force) => {
+        const focused = document.activeElement === input;
+        if (focused && !force) return;
+        const v = get();
+        const next = v === null || v === undefined ? '' : (focused ? String(v) : `${v}${unit}`);
+        if (input.value !== next) input.value = next;
+    };
+    input.addEventListener('focus', () => {
+        if (onFocus) onFocus();
+        show(true);
+        input.select();
+    });
+    input.addEventListener('blur', () => show());
+    input.addEventListener('beforeinput', (e) => {
+        if (e.data != null && !allowed.test(e.data)) e.preventDefault();
+    });
+    input.addEventListener('input', () => {
+        let clean = input.value.replace(new RegExp(`[^\\d${decimal ? '.' : ''}${signed ? '-' : ''}]`, 'g'), '');
+        if (signed) clean = clean.replace(/(?!^)-/g, '');
+        if (decimal) clean = clean.replace(/(\..*)\./g, '$1');
+        if (clean !== input.value) input.value = clean;
+        if (clean === '' || clean === '-' || clean === '.' || clean.endsWith('.')) return;   // mid-edit
+        set(clamp(Number(clean)));
+    });
+    input.addEventListener('keydown', (e) => {
+        const dir = e.key === 'ArrowUp' ? 1 : (e.key === 'ArrowDown' ? -1 : 0);
+        if (!dir) return;
+        e.preventDefault();
+        const v = Number(get()) || 0;
+        set(clamp(Math.round((v + dir * (e.shiftKey ? 10 : 1)) * 100) / 100));
+        show(true);
+        input.select();
+    });
+    return show;
+}
+
+/** A colour as six hex digits: kept when six are typed, or three on leaving. */
+function hexField(input, get, set) {
+    const show = (force) => {
+        if (document.activeElement === input && !force) return;
+        const next = get();
+        if (input.value !== next) input.value = next;
+    };
+    const commit = (digits) => {
+        const full = digits.length === 3 ? digits.split('').map((c) => c + c).join('') : digits;
+        if (full.length === 6) set(`#${full.toUpperCase()}`);
+    };
+    input.addEventListener('focus', () => { show(true); input.select(); });
+    input.addEventListener('blur', () => {
+        if (input.value.length === 3) commit(input.value);
+        show();
+    });
+    input.addEventListener('beforeinput', (e) => {
+        if (e.data != null && !/^[#0-9a-fA-F]+$/.test(e.data)) e.preventDefault();
+    });
+    input.addEventListener('input', () => {
+        const clean = input.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 6).toUpperCase();
+        if (clean !== input.value) input.value = clean;
+        if (clean.length === 6) commit(clean);
+    });
+    return show;
+}
+
+const elementFields = [];
+
+/** The swatch, the hex and the opacity of one block. */
+function paintFields(block, part) {
+    const keys = PAINT_KEYS[part];
+    const style = () => (state.elements[openElement()] || {}).style || {};
+    const apply = (changes) => setElementStyle(openElement(), changes);
+    const hexOf = () => {
+        const v = style()[keys.color];
+        return hasPaint(v) ? String(v).replace(/^#/, '').toUpperCase() : '';
+    };
+
+    elementFields.push(hexField(block.querySelector('[data-field="hex"]'), hexOf,
+        (color) => apply({ [keys.color]: color })));
+    elementFields.push(valueField(block.querySelector('[data-field="opacity"]'),
+        () => Math.round((style()[keys.opacity] ?? 1) * 100),
+        (v) => apply({ [keys.opacity]: v >= 100 ? undefined : v / 100 }),
+        { unit: '%', min: 0, max: 100 }));
+
+    const picker = block.querySelector('[data-field="picker"]');
+    picker.addEventListener('input', () => apply({ [keys.color]: picker.value.toUpperCase() }));
+    elementFields.push(() => {
+        const hex = hexOf();
+        const swatch = picker.parentElement;
+        // The stroke's swatch is a ring in its colour, the others are filled.
+        if (swatch.classList.contains('is_ring')) swatch.style.borderColor = hex ? `#${hex}` : '';
+        else swatch.style.background = hex ? `#${hex}` : 'transparent';
+        if (hex && document.activeElement !== picker) picker.value = `#${hex.toLowerCase()}`;
+    });
+}
+
+paintFields(elementUi.fill, 'fill');
+paintFields(elementUi.stroke, 'stroke');
+paintFields(elementUi.text, 'text');
+
+{
+    const style = () => (state.elements[openElement()] || {}).style || {};
+    const apply = (changes) => setElementStyle(openElement(), changes);
+    const field = (name, block = elementUi.stroke) => block.querySelector(`[data-field="${name}"]`);
+
+    // A dashed line starts with a dash and a gap twice its width each, and
+    // keeps them so while its width changes - until one of them is typed in.
+    // The first one typed takes the other along with it, so the two stay
+    // equal; typing into the other one after that sets them apart, until the
+    // block is reset.
+    elementFields.push(valueField(field('width'), () => style().strokeWidth ?? 0,
+        (v) => {
+            const element = state.elements[openElement()];
+            const changes = { strokeWidth: v };
+            if (element && element.dashAuto && style().strokeDash) changes.strokeDash = defaultDash(v);
+            apply(changes);
+        }, { decimal: true, max: 99 }));
+    const dash = () => style().strokeDash || defaultDash(style().strokeWidth);
+    const setDash = (which, v) => {
+        const element = state.elements[openElement()];
+        if (!element) return;
+        element.dashAuto = false;
+        if (!element.dashFirst) element.dashFirst = which;
+        else if (element.dashFirst !== which) element.dashApart = true;
+        const [d, g] = dash();
+        if (element.dashApart) apply({ strokeDash: which === 'dash' ? [v, g] : [d, v] });
+        else apply({ strokeDash: [v, v] });
+        element.lastDash = element.style.strokeDash;
+    };
+    elementFields.push(valueField(field('dash'), () => dash()[0],
+        (v) => setDash('dash', v), { decimal: true, max: 999 }));
+    elementFields.push(valueField(field('gap'), () => dash()[1],
+        (v) => setDash('gap', v), { decimal: true, max: 999 }));
+
+    // The text itself: what is typed replaces what the element says, and the
+    // code in its row follows.
+    {
+        const input = field('content', elementUi.text);
+        const show = (force) => {
+            if (document.activeElement === input && !force) return;
+            const element = state.elements[openElement()];
+            const next = element && element.kind === 'text' ? textOf(element.markup) : '';
+            if (input.value !== next) input.value = next;
+        };
+        input.addEventListener('blur', () => show());
+        input.addEventListener('input', () => {
+            const i = openElement();
+            const element = state.elements[i];
+            if (!element || element.kind !== 'text') return;
+            const markup = withText(element.markup, input.value);
+            if (markup === null) return;
+            setElementMarkup(i, markup);
+        });
+        elementFields.push(show);
+    }
+    elementFields.push(valueField(field('size', elementUi.text), () => style().fontSize ?? TEXT_STYLE.fontSize,
+        (v) => apply({ fontSize: v }), { decimal: true, min: 1, max: 999 }));
+
+    // The position, as the indicators' fields do it: reaching for one picks
+    // the element out, and the arrows step it.
+    for (const input of elementUi.positionFields.querySelectorAll('input')) {
+        const axis = input.dataset.axis;
+        elementFields.push(valueField(input,
+            () => elementOffset(state.elements[openElement()])[axis],
+            (v) => { if (openElement() >= 0) setElementPosition(openElement(), { [axis]: v }, `field:el:${axis}`); },
+            {
+                signed: true, min: -MAX_BORDER, max: MAX_BORDER,
+                onFocus: () => {
+                    const i = openElement();
+                    if (i >= 0 && !state.indicators.some((p) => p.element === i)) {
+                        state.indicators = [{ element: i }];
+                        paintHighlights();
+                    }
+                },
+            }));
+    }
+
+    // Solid or dashed; the dashes come back as they were left.
+    elementUi.strokeType.addEventListener('click', () => {
+        const i = openElement();
+        const element = state.elements[i];
+        if (!element) return;
+        const now = element.style.strokeDash;
+        if (now) { apply({ strokeDash: undefined }); return; }
+        // Back to dashed: the dashes typed in last, or twice the width.
+        if (element.dashAuto === undefined) element.dashAuto = !element.lastDash;
+        apply({ strokeDash: element.dashAuto ? defaultDash(element.style.strokeWidth) : element.lastDash });
+    });
+    // The button draws the line it stands for. The width is kept to what fits
+    // in it; the dashes are drawn at their own size.
+    elementFields.push(() => {
+        const s = style();
+        const line = elementUi.strokeType.querySelector('line');
+        line.setAttribute('stroke-width', Math.min(12, Number(s.strokeWidth) || 0));
+        if (s.strokeDash) line.setAttribute('stroke-dasharray', s.strokeDash.join(' '));
+        else line.removeAttribute('stroke-dasharray');
+        elementUi.strokeType.setAttribute('aria-pressed', String(!!s.strokeDash));
+    });
+
+    ui.sidebar.querySelector('#reset_position_button').addEventListener('click', () => {
+        if (openElement() >= 0) setElementPosition(openElement(), { x: 0, y: 0 });
+    });
+
+    // Reset puts a block back on its defaults; delete takes the fill or the
+    // stroke off the element, leaving the head and the button that adds it
+    // back - on its defaults.
+    for (const block of [elementUi.fill, elementUi.stroke, elementUi.text]) {
+        const part = block.dataset.part;
+        block.addEventListener('click', (e) => {
+            const button = e.target.closest('[data-action]');
+            if (!button || openElement() < 0) return;
+            const action = button.dataset.action;
+            // Reset, add and delete all start the dashes over: twice the
+            // width, and the two fields together again.
+            if (part === 'stroke') {
+                const element = state.elements[openElement()];
+                delete element.dashFirst;
+                delete element.dashApart;
+                delete element.lastDash;
+                delete element.dashAuto;
+            }
+            if (action === 'delete') apply(PAINT_REMOVED[part]);
+            else apply(PAINT_DEFAULTS[part]);
+        });
+    }
+}
+
+/** A dash and a gap twice the stroke's width each. */
+function defaultDash(width) {
+    const w = Number(width) || ELEMENT_STYLE.strokeWidth;
+    return [Math.round(w * 200) / 100, Math.round(w * 200) / 100];
+}
+
+/** What a text element says: the text of its first <text>, tspans and all. */
+function textOf(markup) {
+    const doc = new DOMParser().parseFromString(
+        `<svg xmlns="http://www.w3.org/2000/svg">${markup || ''}</svg>`, 'image/svg+xml');
+    if (doc.querySelector('parsererror')) return '';
+    const text = doc.documentElement.querySelector('text');
+    return text ? text.textContent : '';
+}
+
+const escapeText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * The markup with the text of its first <text> replaced, everything else as it
+ * was written: the attributes are not re-serialised. A text broken into tspans
+ * keeps the first of them, with its position, and loses the rest - one field
+ * holds one line. Null when there is no <text> to put it in.
+ */
+function withText(markup, value) {
+    const m = /(<text\b[^>]*>)([\s\S]*?)(<\/text>)/.exec(markup || '');
+    if (!m) return null;
+    let inner;
+    const span = /(<tspan\b[^>]*>)[\s\S]*?(<\/tspan>)/.exec(m[2]);
+    if (span) inner = m[2].slice(0, span.index) + span[1] + escapeText(value) + span[2];
+    else inner = escapeText(value);
+    return markup.slice(0, m.index) + m[1] + inner + m[3] + markup.slice(m.index + m[0].length);
+}
+
+/** New markup for an element, from outside its row: the row's code follows. */
+function setElementMarkup(index, markup) {
+    const element = state.elements[index];
+    element.markup = markup;
+    const measured = measureElement(markup, element.style, element.kind);
+    if (measured) {
+        element.bbox = measured.bbox;
+        element.text = measured.text;
+    }
+    const row = elementOrder(state.elements).findIndex((o) => o.element === element);
+    const area = ui.elList.querySelector(`.sub_block[data-index="${row}"] textarea`);
+    if (area && area.value !== markup) {
+        area.value = markup;
+        autoSize(area);
+    }
+    rebuild();
+}
+
+function showElementFields() {
+    if (openElement() < 0) return;
+    for (const show of elementFields) show();
+}
+
+/** The blocks belong to the open element, and are there only while there is one. */
+function renderElementSettings() {
+    const i = openElement();
+    const element = state.elements[i];
+    const on = !!element && hasContent();
+    const text = on && element.kind === 'text';
+    elementUi.position.classList.toggle('is_on', on);
+    elementUi.fill.classList.toggle('is_on', on && !text);
+    elementUi.stroke.classList.toggle('is_on', on && !text);
+    elementUi.text.classList.toggle('is_on', text);
+    if (!on) return;
+    const s = element.style || {};
+    elementUi.fill.classList.toggle('is_removed', !hasPaint(s.fill));
+    elementUi.stroke.classList.toggle('is_removed', !hasPaint(s.stroke));
+    elementUi.stroke.classList.toggle('is_dashed', hasPaint(s.stroke) && !!s.strokeDash);
+    elementUi.positionFields.classList.toggle('is_selected', state.indicators.some((p) => p.element === i));
+    showElementFields();
 }
 
 // ---------------------------------------------------------------- reordering
@@ -1877,6 +2328,8 @@ function commitElementOrder() {
     if (!order.some((from, to) => from !== to)) return;
     state.elements = shapesFirst(order.map((from) => state.elements[from]));
     state.elHover = -1;
+    state.indicators = [];
+    state.undo = null;
     rebuild();
     renderElList();
 }

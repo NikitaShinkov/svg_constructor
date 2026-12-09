@@ -1550,7 +1550,7 @@ try {
             outline: box(outline, ['x', 'y', 'width', 'height']),
             topLeftIndicator: box(document.querySelector('#preview_svg #layer_s0_old_repair use'), ['x', 'y']),
             viewBox: document.querySelector('#preview_svg svg').getAttribute('viewBox'),
-            fields: [...document.querySelectorAll('.click_input input')].map(i => i.value).join(','),
+            fields: [...document.querySelectorAll('#click_area_settings .click_input input')].map(i => i.value).join(','),
         };
     })()`;
 
@@ -2183,7 +2183,7 @@ try {
         };
         return {
             indFields: [...document.querySelectorAll('.ind_input')].map(i => i.value).join(','),
-            clickFields: [...document.querySelectorAll('.click_input input')].map(i => i.value).join(','),
+            clickFields: [...document.querySelectorAll('#click_area_settings .click_input input')].map(i => i.value).join(','),
             s0Fail: use('layer_s0_fail'),
             s0OldRepair: use('layer_s0_old_repair'),
             s1Insert: use('layer_s1_insert'),
@@ -4036,6 +4036,271 @@ try {
         }
         return out;
     })()`, [5, 'dynamic', true, 5, 'static', true]);
+
+    // ---- element settings: where an element is, and how it is painted -------
+
+    // By now g0 is the line (stroke only), g1 the rect, g2 the circle.
+    const blocks = `(() => {
+        const on = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
+        const removed = (id) => document.getElementById(id).classList.contains('is_removed');
+        return {
+            position: on('element_settings_position'), fill: on('element_settings_fill'),
+            stroke: on('element_settings_stroke'), text: on('text_settings'),
+            fillRemoved: removed('element_settings_fill'), strokeRemoved: removed('element_settings_stroke'),
+            subjectBlocks: on('click_area_settings') || on('indicator_position_settings'),
+        };
+    })()`;
+    await step('no element blocks while no element is selected', `(() => {
+        const b = ${blocks};
+        return [b.position, b.fill, b.stroke, b.text, b.subjectBlocks];
+    })()`, [false, false, false, false, false]);
+    await session.evaluate(`document.querySelectorAll('#el_list .sub_num')[1].click()`);
+    await sleep(200);
+    await step('a shape gets the position, fill and stroke blocks', blocks, {
+        position: true, fill: true, stroke: true, text: false,
+        fillRemoved: false, strokeRemoved: false, subjectBlocks: false,
+    });
+    await step('the position block comes first, above the lists', `(() => {
+        const ids = ['element_settings_position', 'element_settings_fill', 'element_settings_stroke', 'lists_scroll'];
+        const tops = ids.map(id => document.getElementById(id).getBoundingClientRect().top);
+        return tops.every((t, i) => i === 0 || t > tops[i - 1]);
+    })()`, true);
+
+    const esFields = (id) => `[...document.querySelectorAll('#${id} input:not([type=color])')]
+        .filter(i => getComputedStyle(i).display !== 'none').map(i => i.value).join(',')`;
+    const rule = (c) => `(() => {
+        const style = document.querySelector('#preview_svg svg style').textContent;
+        return (style.match(/\\.${c} \\{([^}]*)\\}/) || [])[1] || '';
+    })()`;
+    await step('the fields hold what the element is painted with', `(() => ({
+        position: ${esFields('element_settings_position')},
+        fill: ${esFields('element_settings_fill')},
+        stroke: ${esFields('element_settings_stroke')},
+        swatch: getComputedStyle(document.querySelector('#element_settings_fill .color_picker')).backgroundColor,
+    }))()`, {
+        position: '0,0', fill: '00FF00,100%', stroke: '000000,100%,4',
+        swatch: 'rgb(0, 255, 0)',
+    });
+
+    // Typing into a field: no validation, the file follows at once.
+    const typeInto = async (selector, value) => {
+        await session.evaluate(`(() => {
+            const f = document.querySelector('${selector}');
+            f.focus(); f.value = '${value}';
+            f.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        })()`);
+        await sleep(150);
+    };
+    const blurAll = () => session.evaluate(`document.activeElement && document.activeElement.blur()`);
+    const g1Move = `document.querySelector('#preview_svg [id="background_elem"] g.g1').getAttribute('transform')`;
+
+    await typeInto('#el_pos_x', '15');
+    await blurAll();
+    await step('typing X moves the element with a translate on its group', `(() => ({
+        transform: ${g1Move},
+        selected: document.getElementById('el_position_fields').classList.contains('is_selected'),
+    }))()`, { transform: 'translate(15.00 0.00)', selected: true });
+
+    await arrow('ArrowRight');
+    await arrow('ArrowDown', true);
+    await sleep(250);
+    await step('the arrows move it, 1px a press and 10 with Shift', `(() => ({
+        transform: ${g1Move},
+        fields: ${esFields('element_settings_position')},
+    }))()`, { transform: 'translate(16.00 10.00)', fields: '16,10' });
+
+    // Opacity: an integer, the % put back on once the field is left.
+    await typeInto('#element_settings_fill [data-field="opacity"]', '50');
+    await step('while typed, the opacity shows no %', `document.querySelector('#element_settings_fill [data-field="opacity"]').value`, '50');
+    await blurAll();
+    await step('and the % comes back when the field is left', `(() => ({
+        field: document.querySelector('#element_settings_fill [data-field="opacity"]').value,
+        rule: ${rule('g1')},
+    }))()`, { field: '50%', rule: 'fill:#00FF00;fill-opacity:0.5;stroke:#000000;stroke-width:4' });
+
+    await typeInto('#element_settings_fill [data-field="hex"]', 'ff8800');
+    await blurAll();
+    await step('six hex digits change the colour', `(() => ({
+        field: document.querySelector('#element_settings_fill [data-field="hex"]').value,
+        rule: ${rule('g1')},
+    }))()`, { field: 'FF8800', rule: 'fill:#FF8800;fill-opacity:0.5;stroke:#000000;stroke-width:4' });
+
+    // Taking the fill away leaves the head and the button that adds it back.
+    await session.evaluate(`document.querySelector('#element_settings_fill [data-action="delete"]').click()`);
+    await sleep(150);
+    await step('deleting the fill takes it off the element', `(() => ({
+        rule: ${rule('g1')},
+        removed: document.getElementById('element_settings_fill').classList.contains('is_removed'),
+        row: getComputedStyle(document.querySelector('#element_settings_fill .es_row')).display,
+        add: getComputedStyle(document.querySelector('#element_settings_fill .es_add_head')).display,
+    }))()`, { rule: 'fill:none;stroke:#000000;stroke-width:4', removed: true, row: 'none', add: 'flex' });
+    await session.evaluate(`document.querySelector('#element_settings_fill [data-action="add"]').click()`);
+    await sleep(150);
+    await step('and adding it back gives it the defaults', `(() => ({
+        rule: ${rule('g1')},
+        fields: ${esFields('element_settings_fill')},
+    }))()`, { rule: 'fill:#808080;stroke:#000000;stroke-width:4', fields: '808080,100%' });
+
+    // The line type: solid, or dashed with a dash and a gap of its own.
+    await session.evaluate(`document.getElementById('stroke_type_button').click()`);
+    await sleep(150);
+    await step('the stroke type button makes the line dashed, twice its width', `(() => ({
+        rule: ${rule('g1')},
+        fields: ${esFields('element_settings_stroke')},
+        line: document.querySelector('#stroke_type_button line').getAttribute('stroke-dasharray'),
+        width: document.querySelector('#stroke_type_button line').getAttribute('stroke-width'),
+    }))()`, {
+        rule: 'fill:#808080;stroke:#000000;stroke-width:4;stroke-dasharray:8 8',
+        fields: '000000,100%,4,8,8', line: '8 8', width: '4',
+    });
+    await typeInto('#element_settings_stroke [data-field="width"]', '3');
+    await blurAll();
+    await step('untouched, the dashes follow the width', rule('g1'),
+        'fill:#808080;stroke:#000000;stroke-width:3;stroke-dasharray:6 6');
+    await typeInto('#element_settings_stroke [data-field="dash"]', '10');
+    await blurAll();
+    await step('the first dash field typed into takes the other along', rule('g1'),
+        'fill:#808080;stroke:#000000;stroke-width:3;stroke-dasharray:10 10');
+    await typeInto('#element_settings_stroke [data-field="gap"]', '4');
+    await typeInto('#element_settings_stroke [data-field="dash"]', '12');
+    await typeInto('#element_settings_stroke [data-field="width"]', '2');
+    await blurAll();
+    await step('typing into the other one sets them apart, and the width no longer moves them', `(() => ({
+        rule: ${rule('g1')},
+        line: document.querySelector('#stroke_type_button line').getAttribute('stroke-dasharray'),
+        width: document.querySelector('#stroke_type_button line').getAttribute('stroke-width'),
+    }))()`, { rule: 'fill:#808080;stroke:#000000;stroke-width:2;stroke-dasharray:12 4', line: '12 4', width: '2' });
+
+    // Read back: the move and the dashes are in the file, so they come back.
+    await step('an element moved and dashed reads back as it was written', `(async () => {
+        const [{ restoreDocument }, { buildSvg }] = await Promise.all([
+            import('/js/restore.js'), import('/js/template.js')]);
+        const built = document.querySelector('#preview_svg').innerHTML.trim();
+        const back = restoreDocument(built);
+        const e = back.elements[1];
+        return [e.offset.x, e.offset.y, e.style.strokeDash.join(' '),
+            buildSvg(back.subjects, back.params, back.elements) === buildSvg(...(() => {
+                const again = restoreDocument(buildSvg(back.subjects, back.params, back.elements));
+                return [again.subjects, again.params, again.elements];
+            })())];
+    })()`, [16, 10, '12 4', true]);
+
+    await session.evaluate(`document.getElementById('stroke_type_button').click()`);
+    await sleep(150);
+    await step('pressed again, the line is solid and the dash fields go', `(() => ({
+        rule: ${rule('g1')},
+        fields: ${esFields('element_settings_stroke')},
+    }))()`, { rule: 'fill:#808080;stroke:#000000;stroke-width:2', fields: '000000,100%,2' });
+    await session.evaluate(`document.querySelector('#element_settings_stroke [data-action="delete"]').click()`);
+    await sleep(150);
+    await step('deleting the stroke takes it off', `(() => ({
+        rule: ${rule('g1')},
+        removed: document.getElementById('element_settings_stroke').classList.contains('is_removed'),
+    }))()`, { rule: 'fill:#808080;stroke:none', removed: true });
+    await session.evaluate(`document.querySelector('#element_settings_stroke [data-action="add"]').click()`);
+    await sleep(150);
+    await step('and adding it back is a solid default stroke', rule('g1'), 'fill:#808080;stroke:#808080;stroke-width:2');
+    await session.evaluate(`document.getElementById('stroke_type_button').click()`);
+    await sleep(150);
+    await step('and its dashes start over, twice its width and linked', rule('g1'),
+        'fill:#808080;stroke:#808080;stroke-width:2;stroke-dasharray:4 4');
+    await typeInto('#element_settings_stroke [data-field="gap"]', '7');
+    await blurAll();
+    await step('so the first field typed into takes the other along again', rule('g1'),
+        'fill:#808080;stroke:#808080;stroke-width:2;stroke-dasharray:7 7');
+    await session.evaluate(`document.getElementById('stroke_type_button').click()`);
+    await sleep(150);
+
+    await step('the blocks stand 14px apart, fields 64px, text to the left', `(() => {
+        const r = (id) => document.getElementById(id).getBoundingClientRect();
+        const hex = document.querySelector('#element_settings_fill [data-field="hex"]');
+        return {
+            gaps: [Math.round(r('element_settings_fill').top - r('element_settings_position').bottom),
+                Math.round(r('element_settings_stroke').top - r('element_settings_fill').bottom)],
+            hex: Math.round(hex.getBoundingClientRect().width),
+            x: Math.round(document.querySelector('#el_position_fields .click_input').getBoundingClientRect().width),
+            align: getComputedStyle(hex).textAlign,
+        };
+    })()`, { gaps: [14, 14], hex: 64, x: 64, align: 'left' });
+    await step('the stroke swatch is a 2px ring in its colour, the fill one filled', `(() => {
+        const ring = getComputedStyle(document.querySelector('#element_settings_stroke .color_picker'));
+        const fill = getComputedStyle(document.querySelector('#element_settings_fill .color_picker'));
+        return {
+            ring: [ring.borderTopWidth, ring.borderTopColor, ring.backgroundColor],
+            fill: fill.backgroundColor,
+            scheme: getComputedStyle(document.querySelector('#element_settings_fill [data-field="picker"]')).colorScheme,
+        };
+    })()`, {
+        ring: ['2px', 'rgb(128, 128, 128)', 'rgba(0, 0, 0, 0)'],
+        fill: 'rgb(128, 128, 128)', scheme: 'dark',
+    });
+
+    // Lining up with a subject: Shift and a click on the subject joins it to
+    // the group as something to line up on, and Alt+W puts the element's top
+    // on the outermost top.
+    {
+        const at = await session.evaluate(`(() => {
+            const r = document.querySelector('#highlight_front .hl_outline[data-index="0"]').getBoundingClientRect();
+            // The middle of the left side: clear of the indicators in the corners
+            // and in the centre, and of the line running across below.
+            return { x: Math.round(r.left + 10), y: Math.round(r.top + r.height * 0.35) };
+        })()`);
+        await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, pointerType: 'mouse' });
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await session.send('Input.dispatchMouseEvent', {
+                type, x: at.x, y: at.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0,
+                clickCount: 1, modifiers: 8, pointerType: 'mouse',
+            });
+        }
+        await sleep(200);
+        // The keys go to the page, not to the last field typed into.
+        await blurAll();
+        for (const type of ['rawKeyDown', 'keyUp']) {
+            await session.send('Input.dispatchKeyEvent', {
+                type, key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87, modifiers: 1,
+            });
+        }
+        await sleep(250);
+    }
+    await step('Alt+W lines the element up on the subject\'s top edge', `(() => {
+        const s = document.querySelector('#highlight_front .hl_outline[data-index="0"]').getBoundingClientRect();
+        const e = document.querySelector('#highlight_front .hl_outline[data-el="1"]').getBoundingClientRect();
+        return {
+            same: Math.abs(s.top - e.top) < 1,
+            subjectStill: document.querySelectorAll('#el_list .sub_block.is_open').length,
+            guide: !!document.querySelector('#highlight_front .hl_guide'),
+        };
+    })()`, { same: true, subjectStill: 1, guide: true });
+
+    await press('KeyZ', 2);
+    await step('Ctrl+Z puts the element back where it was', g1Move, 'translate(16.00 10.00)');
+    await session.evaluate(`document.getElementById('reset_position_button').click()`);
+    await sleep(150);
+    await step('reset puts it on 0,0 and the translate goes', `(() => ({
+        transform: ${g1Move},
+        fields: ${esFields('element_settings_position')},
+    }))()`, { transform: null, fields: '0,0' });
+
+    // A text: one block of its own, the colour, the opacity and the size.
+    await session.evaluate(`document.querySelectorAll('#el_list .sub_num')[3].click()`);
+    await sleep(200);
+    await step('a text gets the position and the text blocks', `(() => {
+        const b = ${blocks};
+        return [b.position, b.fill, b.stroke, b.text, b.subjectBlocks];
+    })()`, [true, false, false, true, false]);
+    // t0 is the bare text by now: the defaults.
+    await step('which hold its text, colour, opacity and size', esFields('text_settings'), 'Plain & simple,808080,100%,32');
+    await typeInto('#text_settings [data-field="content"]', 'Вход <1>');
+    await blurAll();
+    await step('typing the text changes the file and the code in its row', `(() => ({
+        file: document.querySelector('#preview_svg [id="background_elem"] g.t0 text').textContent,
+        code: document.querySelector('#el_list .sub_block.is_open textarea').value,
+        field: document.querySelector('#text_settings [data-field="content"]').value,
+    }))()`, { file: 'Вход <1>', code: '<text x="300" y="300">Вход &lt;1&gt;</text>', field: 'Вход <1>' });
+    await typeInto('#text_settings [data-field="size"]', '40');
+    await blurAll();
+    await step('typing a size changes the font size in its class', rule('t0'),
+        'fill:#808080;font-family:"Arial";font-size:40px');
 
     if (errors.length) {
         failures++;

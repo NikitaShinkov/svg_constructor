@@ -611,6 +611,134 @@ body.is_resizing {
    arrow keys are moving. */
 .ind_fields.is_selected .ind_input { border-color: var(--accent); }
 
+/* ---------- element settings ---------- */
+
+/* Designs element_settings_position, _fill, _fill_add, _stroke_solid,
+   _stroke_dashed and text_settings: a head line, then one row of 23px fields
+   4px apart. They belong to the selected element, so with none selected they
+   are not there at all. */
+.element_block {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.element_block.is_on { display: flex; }
+
+.es_row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: var(--icon-btn);
+}
+
+.es_position { gap: 2px; }
+
+/* The delete button sits at the right-hand end of the row. */
+.es_row .delete_sub_button { margin-left: auto; }
+
+.es_prefix { flex: 0 0 auto; }
+
+.es_field {
+    flex: 0 0 auto;
+    height: 23px;
+    padding: 0 6px;
+    background: var(--field-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    text-align: left;
+}
+
+.es_field:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.es_w60 { width: 64px; }
+.es_wide { width: 100%; }
+.es_w45 { width: 45px; }
+.es_w30 { width: 30px; padding: 0 2px; }
+
+/* The fields of an element picked out in the drawing: the arrow keys are
+   moving it. */
+.es_position.is_selected .click_input { border-color: var(--accent); }
+
+/* A swatch of the colour that opens the system colour picker: the picker
+   itself is laid invisibly over the whole swatch, so a click anywhere on it
+   lands there. */
+.color_picker {
+    position: relative;
+    flex: 0 0 auto;
+    width: var(--icon-btn);
+    height: var(--icon-btn);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    cursor: pointer;
+}
+
+/* The stroke's swatch is the stroke itself: a 2px ring in its colour, empty
+   inside. */
+.color_picker.is_ring {
+    border-width: 2px;
+    background: none !important;
+}
+
+/* The system picker opened from it follows the interface, which is dark. */
+.color_picker input {
+    color-scheme: dark;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.stroke_type_button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 60px;
+    height: var(--icon-btn);
+    padding: 0 6px;
+    background: var(--accent);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+}
+
+.stroke_type_button:hover { background: var(--accent-hover); }
+
+.stroke_type_button svg { overflow: visible; }
+
+.stroke_type_button line { stroke: var(--text); }
+
+/* Dash and gap are there only while the line is dashed. */
+.es_dash { display: none; }
+.element_block.is_dashed .es_dash { display: block; }
+
+/* A fill or stroke that has been taken away leaves only its head, with the
+   button that brings it back to the left of it (design _fill_add). */
+.es_add_head { display: none; gap: 4px; }
+.element_block.is_removed .es_add_head { display: flex; }
+.element_block.is_removed .es_head,
+.element_block.is_removed .es_row { display: none; }
+
+/* The blocks above the lists stand 14px apart, closer than the 24px the sidebar
+   keeps between its other parts. Whichever of them are on show are always next
+   to each other, so every one after the first one on show comes up by the
+   difference. */
+:is(.click_area_settings, .indicator_position_settings, .element_block).is_on
+    ~ :is(.click_area_settings, .indicator_position_settings, .element_block).is_on {
+    margin-top: -10px;
+}
+
 /* ---------- subject row ---------- */
 
 .sub_block {

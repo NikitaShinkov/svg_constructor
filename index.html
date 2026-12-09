@@ -140,6 +140,124 @@
             </div>
         </div>
 
+        <!-- The selected element: where it is, and how it is painted. Every
+             value lands in the element's own class, except the position,
+             which is a translate on its group. Shown only while an element
+             is selected; the fill and stroke blocks for shapes, the text
+             block for text. -->
+        <div class="element_block" id="element_settings_position">
+            <div class="head_line">
+                <p class="sidebar_title">Расположение</p>
+                <button type="button" class="icon_button reset_button" id="reset_position_button"
+                        title="Вернуть элемент на место">
+                    <img src="assets/icons/reset_icon.svg" alt="" width="12" height="12">
+                </button>
+            </div>
+            <div class="es_row es_position" id="el_position_fields">
+                <label class="click_input es_w60">
+                    <span class="es_prefix">X</span>
+                    <input type="text" id="el_pos_x" inputmode="numeric" data-axis="x"
+                           aria-label="Сдвиг элемента по X">
+                </label>
+                <label class="click_input es_w60">
+                    <span class="es_prefix">Y</span>
+                    <input type="text" id="el_pos_y" inputmode="numeric" data-axis="y"
+                           aria-label="Сдвиг элемента по Y">
+                </label>
+            </div>
+        </div>
+
+        <div class="element_block" id="element_settings_fill" data-part="fill">
+            <div class="head_line es_head">
+                <p class="sidebar_title">Заливка</p>
+                <button type="button" class="icon_button reset_button" data-action="reset"
+                        title="Вернуть заливку по умолчанию">
+                    <img src="assets/icons/reset_icon.svg" alt="" width="12" height="12">
+                </button>
+            </div>
+            <div class="head_line es_add_head">
+                <button type="button" class="icon_button add_sub_button" data-action="add" title="Добавить заливку">
+                    <img src="assets/icons/add_icon.svg" alt="" width="12" height="12">
+                </button>
+                <p class="sidebar_title">Заливка</p>
+            </div>
+            <div class="es_row">
+                <label class="color_picker" title="Цвет заливки">
+                    <input type="color" data-field="picker" aria-label="Цвет заливки">
+                </label>
+                <input type="text" class="es_field es_w60" data-field="hex" aria-label="Цвет заливки, HEX">
+                <input type="text" class="es_field es_w45" data-field="opacity" inputmode="numeric"
+                       aria-label="Непрозрачность заливки">
+                <button type="button" class="icon_button delete_sub_button" data-action="delete" title="Убрать заливку">
+                    <img src="assets/icons/delete_icon.svg" alt="" width="11" height="12">
+                </button>
+            </div>
+        </div>
+
+        <div class="element_block" id="element_settings_stroke" data-part="stroke">
+            <div class="head_line es_head">
+                <p class="sidebar_title">Обводка</p>
+                <button type="button" class="icon_button reset_button" data-action="reset"
+                        title="Вернуть обводку по умолчанию">
+                    <img src="assets/icons/reset_icon.svg" alt="" width="12" height="12">
+                </button>
+            </div>
+            <div class="head_line es_add_head">
+                <button type="button" class="icon_button add_sub_button" data-action="add" title="Добавить обводку">
+                    <img src="assets/icons/add_icon.svg" alt="" width="12" height="12">
+                </button>
+                <p class="sidebar_title">Обводка</p>
+            </div>
+            <div class="es_row">
+                <label class="color_picker is_ring" title="Цвет обводки">
+                    <input type="color" data-field="picker" aria-label="Цвет обводки">
+                </label>
+                <input type="text" class="es_field es_w60" data-field="hex" aria-label="Цвет обводки, HEX">
+                <input type="text" class="es_field es_w45" data-field="opacity" inputmode="numeric"
+                       aria-label="Непрозрачность обводки">
+                <input type="text" class="es_field es_w30" data-field="width" inputmode="decimal"
+                       aria-label="Толщина обводки">
+                <!-- Solid or dashed. It draws the line it stands for: its
+                     width, and its dashes and gaps when there are any. -->
+                <button type="button" class="stroke_type_button" id="stroke_type_button"
+                        title="Сплошная или пунктирная линия">
+                    <svg viewBox="0 0 46 12" width="46" height="12" aria-hidden="true" focusable="false">
+                        <line x1="0" y1="6" x2="46" y2="6"></line>
+                    </svg>
+                </button>
+                <input type="text" class="es_field es_w30 es_dash" data-field="dash" inputmode="decimal"
+                       aria-label="Длина штриха">
+                <input type="text" class="es_field es_w30 es_dash" data-field="gap" inputmode="decimal"
+                       aria-label="Длина промежутка">
+                <button type="button" class="icon_button delete_sub_button" data-action="delete" title="Убрать обводку">
+                    <img src="assets/icons/delete_icon.svg" alt="" width="11" height="12">
+                </button>
+            </div>
+        </div>
+
+        <div class="element_block" id="text_settings" data-part="text">
+            <div class="head_line es_head">
+                <p class="sidebar_title">Текст</p>
+                <button type="button" class="icon_button reset_button" data-action="reset"
+                        title="Вернуть текст по умолчанию">
+                    <img src="assets/icons/reset_icon.svg" alt="" width="12" height="12">
+                </button>
+            </div>
+            <div class="es_row">
+                <input type="text" class="es_field es_wide" data-field="content" aria-label="Текст элемента">
+            </div>
+            <div class="es_row">
+                <label class="color_picker" title="Цвет текста">
+                    <input type="color" data-field="picker" aria-label="Цвет текста">
+                </label>
+                <input type="text" class="es_field es_w60" data-field="hex" aria-label="Цвет текста, HEX">
+                <input type="text" class="es_field es_w45" data-field="opacity" inputmode="numeric"
+                       aria-label="Непрозрачность текста">
+                <input type="text" class="es_field es_w45" data-field="size" inputmode="decimal"
+                       aria-label="Размер шрифта">
+            </div>
+        </div>
+
         <div class="sub_list_wrap">
             <div class="head_line">
                 <p class="sidebar_title">Субъекты</p>

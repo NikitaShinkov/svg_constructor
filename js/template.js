@@ -174,6 +174,23 @@ export function elementOrder(elements) {
 
 const hasMarkup = (e) => !!(e && (e.markup || '').trim());
 
+/** How far an element has been moved from where its markup puts it. */
+export function elementOffset(element) {
+    const o = (element && element.offset) || {};
+    return { x: Number.isFinite(o.x) ? o.x : 0, y: Number.isFinite(o.y) ? o.y : 0 };
+}
+
+/**
+ * Where an element is: the rectangle its markup measures, moved by its offset.
+ * Null for one with nothing in it yet.
+ */
+export function elementBox(element) {
+    if (!hasMarkup(element) || !element.bbox) return null;
+    const o = elementOffset(element);
+    const b = element.bbox;
+    return { x: b.x + o.x, y: b.y + o.y, w: b.w, h: b.h };
+}
+
 /** Where a size or a width goes into a class: as a plain number, no padding. */
 const cssNum = (v) => String(Math.round(Number(v) * 100) / 100);
 
@@ -191,6 +208,7 @@ export function elementCss(element) {
     if (element.kind !== 'text' || stroked) {
         paint('stroke', 'strokeOpacity', 'stroke');
         if (stroked && s.strokeWidth !== undefined) out.push(`stroke-width:${cssNum(s.strokeWidth)}`);
+        if (stroked && Array.isArray(s.strokeDash)) out.push(`stroke-dasharray:${s.strokeDash.map(cssNum).join(' ')}`);
     }
     if (element.kind === 'text') {
         out.push('font-family:"Arial"');
@@ -213,11 +231,18 @@ function elementStyles(order) {
         <!-- element text -->${rules(texts)}` : '');
 }
 
+// An element that has been moved carries the move on its group, as an
+// attribute: KOMPAKS does not read the stylesheet for this, and the markup the
+// user typed stays exactly as typed.
 function elementGroups(order) {
-    return order.filter((o) => hasMarkup(o.element)).map((o) => `            <g class="${o.cls}">
+    return order.filter((o) => hasMarkup(o.element)).map((o) => {
+        const { x, y } = elementOffset(o.element);
+        const move = x || y ? ` transform="translate(${f2(x)} ${f2(y)})"` : '';
+        return `            <g class="${o.cls}"${move}>
                 ${o.element.markup.trim()}
             </g>
-`).join('');
+`;
+    }).join('');
 }
 
 function styleBlock(p, set, order) {
@@ -566,7 +591,7 @@ export function computeLayout(subjects, params, elements) {
     // The elements are part of the drawing too, and one beside the subjects
     // must not be cut off by a box measured on the subjects alone.
     for (const e of elements || []) {
-        const r = hasMarkup(e) && e.bbox;
+        const r = elementBox(e);
         if (!r) continue;
         minX = Math.min(minX, r.x); minY = Math.min(minY, r.y);
         maxX = Math.max(maxX, r.x + r.w); maxY = Math.max(maxY, r.y + r.h);

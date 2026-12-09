@@ -194,6 +194,7 @@ function resolvePaint(svgEl) {
                 strokeWidth: given.strokeWidth ? strokeWidth : 1,
                 fontSize: given.fontSize ? fontSize : 16,
                 textAnchor: cs.textAnchor,
+                dash: (cs.strokeDasharray || 'none').trim().toLowerCase(),
                 given,
             });
         }
@@ -486,6 +487,14 @@ function elementStyle(kind, paint) {
     if (paint.given.strokeWidth && style.stroke && style.stroke !== 'none') {
         style.strokeWidth = round2(paint.strokeWidth);
     }
+    // A dashed line stays dashed: its first dash and gap, which is all the
+    // stroke settings hold.
+    if (style.stroke && style.stroke !== 'none' && paint.dash && paint.dash !== 'none') {
+        const parts = paint.dash.split(/[\s,]+/).map(parseFloat).filter((v) => Number.isFinite(v) && v >= 0);
+        if (parts.length && parts.some((v) => v > 0)) {
+            style.strokeDash = [round2(parts[0]), round2(parts.length > 1 ? parts[1] : parts[0])];
+        }
+    }
     if (kind === 'text') {
         if (paint.given.fontSize) style.fontSize = round2(paint.fontSize);
         if (paint.textAnchor === 'middle' || paint.textAnchor === 'end') style.textAnchor = paint.textAnchor;
@@ -557,6 +566,8 @@ export function makeElement(kind, markup, style) {
         style,
         bbox: measured ? measured.bbox : null,
         text: measured ? measured.text : '',
+        // Moved from where the markup puts it; a translate on its group.
+        offset: { x: 0, y: 0 },
         isOpen: false,
     };
 }

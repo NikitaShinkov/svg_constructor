@@ -37,6 +37,12 @@ Illustrator, Figma) into an svg file in the format of the KOMPAKS application.
   a class of its own (`.g0`, `.t0`, ...): grey `#808080` with a 2px `#808080`
   stroke for a shape, and `#808080` Arial 32px for a text, unless the source
   file set its own fill, stroke or font size;
+* editing an element: while one is open, blocks above the lists set its
+  position (X and Y, moved with the arrow keys too, and lined up with other
+  elements, indicators or a subject with Alt and a letter), and its paint - the
+  fill and the stroke of a shape (colour, opacity, and for the stroke its width
+  and a solid or dashed line), or the colour, opacity and size of a text. A
+  fill or a stroke can be taken off the element and added back;
 * downloading the new svg with the «Скачать» button and copying its code to the
   clipboard with the button next to it;
 * the click area (`layer_sN_frame`, the rectangle KOMPAKS lets the operator
@@ -254,7 +260,9 @@ in the fields, and a sketch from an editor still goes through the detection.
 * **The background is the drawing's elements.** Besides them only the
   «Источники АЭ» caption is written; the grouped lines, arrows and texts of the
   hand-drawn static references are not read back as elements. An element's
-  paint cannot be changed in the app - it comes from the source or the defaults.
+  paint is a colour, an opacity, a stroke width, solid or dashed, and a font
+  size; anything else the source had (a gradient, line caps, another font) is
+  not kept.
 * `<text>` is not converted to outlines: a text is kept as a text element, and
   anything meant to be part of a subject has to be converted to curves in the
   editor before export.

@@ -150,11 +150,20 @@ function readElements(doc, text, style) {
         if (rule.stroke !== undefined) css.stroke = rule.stroke;
         if (rule['stroke-opacity'] !== undefined) css.strokeOpacity = number(rule['stroke-opacity']);
         if (rule['stroke-width'] !== undefined) css.strokeWidth = number(rule['stroke-width']);
+        if (rule['stroke-dasharray'] !== undefined) {
+            const parts = rule['stroke-dasharray'].split(/[\s,]+/).map((v) => num(v, NaN)).filter(Number.isFinite);
+            if (parts.length) css.strokeDash = [parts[0], parts.length > 1 ? parts[1] : parts[0]];
+        }
         if (kind === 'text') {
             css.fontSize = num(rule['font-size'], TEXT_STYLE.fontSize);
             if (rule['text-anchor']) css.textAnchor = rule['text-anchor'];
         }
-        found.push({ kind, n: Number(m[2]), element: makeElement(kind, markup, css) });
+        const element = makeElement(kind, markup, css);
+        // Moved elements carry the move on their group, which is read back
+        // as the offset the position fields show.
+        const move = /translate\(\s*([-\d.eE+]+)[\s,]+([-\d.eE+]+)/.exec(g.getAttribute('transform') || '');
+        if (move) element.offset = { x: round2(num(move[1], 0)), y: round2(num(move[2], 0)) };
+        found.push({ kind, n: Number(m[2]), element });
     }
     // Shapes first and then text, each by its own number - the order the
     // builder writes them in, whatever order the file has them in.

@@ -4039,6 +4039,34 @@ try {
         return out;
     })()`, [5, 'dynamic', true, 5, 'static', true]);
 
+    // No tspans reach the file: the application it goes to does not read them.
+    await step('a text comes out without tspans, from a drawing and from code typed in', `(async () => {
+        const [{ detectSubjects }, { buildSvg }] = await Promise.all([
+            import('/js/detect.js'), import('/js/template.js')]);
+        const draft = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">'
+            + '<g id="_x30_"><rect x="0" y="0" width="100" height="100" fill="#ccc"/>'
+            + '<path d="M10,10h80" stroke="#000" fill="none"/></g>'
+            + '<text id="E" fill="black" style="white-space: pre" xml:space="preserve" font-family="Arial" '
+            + 'font-size="32" letter-spacing="0em"><tspan x="268.949" y="571.812">E</tspan></text>'
+            + '<text font-size="20"><tspan x="10" y="200">Line 1</tspan><tspan x="10" y="224">Line 2</tspan></text>'
+            + '</svg>';
+        const d = detectSubjects(draft);
+        const typed = { ...d.elements[0], markup: '<text x="5" y="10">A<tspan x="5" dy="20">B</tspan></text>' };
+        const out = buildSvg(d.subjects, {}, d.elements.concat([typed]));
+        return {
+            detected: d.elements.map(e => e.markup),
+            typedInFile: (out.match(/<g class="t2">\\s*([^\\n]*)/) || [])[1],
+            tspans: out.includes('tspan'),
+        };
+    })()`, {
+        detected: [
+            '<text x="268.949" y="571.812">E</text>',
+            '<text x="10" y="200">Line 1</text><text x="10" y="224">Line 2</text>',
+        ],
+        typedInFile: '<text x="5" y="10">A</text><text x="5" y="10" dy="20">B</text>',
+        tspans: false,
+    });
+
     // ---- element settings: where an element is, and how it is painted -------
 
     // By now g0 is the line (stroke only), g1 the rect, g2 the circle.
@@ -4462,14 +4490,101 @@ try {
         };
     })()`;
 
-    await mouseClick(await session.evaluate(onSubject(5)));
-    await step('a subject picked in the drawing brings its row to the top of the list', rowPlace(5),
-        { open: '5', fromTop: 0, atBottom: false });
-    await mouseClick(await session.evaluate(onSubject(25)));
-    await step('and one too near the end for that takes the list to its bottom', `(() => {
-        const p = ${rowPlace(25)};
-        return { open: p.open, atBottom: p.atBottom };
-    })()`, { open: '25', atBottom: true });
+    // A tall window, so that a row in the middle of the list is still in it
+    // once the blocks above the list have opened.
+    await session.send('Emulation.setDeviceMetricsOverride',
+        { width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    const hoverAt = async (at) => {
+        await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, pointerType: 'mouse' });
+        await sleep(200);
+    };
+    const listState = `(() => {
+        const l = document.getElementById('lists_scroll');
+        return { scrollTop: Math.round(l.scrollTop), open: [...document.querySelectorAll('#sub_list .sub_block.is_open')].map(b => b.dataset.index).join(',') };
+    })()`;
+    const rowTop = (i) => `Math.round(document.querySelectorAll('#sub_list .sub_block')[${i}].getBoundingClientRect().top)`;
+
+    await session.evaluate(`document.getElementById('lists_scroll').scrollTop = 0`);
+    await hoverAt(await session.evaluate(onSubject(12)));
+    await step('with every row closed, pointing at a subject centres its row', `(() => {
+        const l = document.getElementById('lists_scroll').getBoundingClientRect();
+        const r = document.querySelectorAll('#sub_list .sub_block')[12].getBoundingClientRect();
+        return {
+            centred: Math.abs((r.top + r.bottom) / 2 - (l.top + l.bottom) / 2) <= 1,
+            lit: document.querySelectorAll('#sub_list .sub_block')[12].classList.contains('is_hover'),
+        };
+    })()`, { centred: true, lit: true });
+
+    {
+        const before = await session.evaluate(rowTop(12));
+        await mouseClick(await session.evaluate(onSubject(12)));
+        await step('a subject clicked in the drawing opens its row where its top edge was', `(() => ({
+            open: ${listState}.open,
+            moved: ${rowTop(12)} - ${before},
+            blocks: getComputedStyle(document.getElementById('click_area_settings')).display !== 'none',
+        }))()`, { open: '12', moved: 0, blocks: true });
+    }
+    {
+        // With a row open, the pointer crossing other subjects leaves the list
+        // alone - and still lights them.
+        const before = await session.evaluate(listState);
+        await hoverAt(await session.evaluate(onSubject(20)));
+        await hoverAt(await session.evaluate(onSubject(2)));
+        await step('with a row open, pointing at other subjects does not scroll the list', `(() => ({
+            ...${listState},
+            lit: document.querySelectorAll('#sub_list .sub_block')[2].classList.contains('is_hover'),
+        }))()`, { ...before, lit: true });
+    }
+    {
+        // A row out of sight, with another one open: it opens at the top of
+        // the list - the first row below the visible part, so that the list
+        // has room to scroll that far.
+        await session.evaluate(`document.getElementById('lists_scroll').scrollTop = 0`);
+        await sleep(100);
+        const hidden = await session.evaluate(`(() => {
+            const l = document.getElementById('lists_scroll').getBoundingClientRect();
+            return [...document.querySelectorAll('#sub_list .sub_block')].findIndex(b => b.getBoundingClientRect().top >= l.bottom);
+        })()`);
+        await hoverAt(await session.evaluate(onSubject(hidden)));
+        await mouseClick(await session.evaluate(onSubject(hidden)));
+        await step('a row that was out of sight opens at the top of the list', `(() => {
+            const l = document.getElementById('lists_scroll').getBoundingClientRect();
+            const r = document.querySelectorAll('#sub_list .sub_block')[${hidden}].getBoundingClientRect();
+            const el = document.getElementById("lists_scroll"); const end = Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)) <= 1; return { open: ${listState}.open, atTop: Math.abs(r.top - l.top) <= 1 || (end && r.top > l.top) };
+        })()`, { open: String(hidden), atTop: true });
+        // One half in sight counts as out of it.
+        const half = await session.evaluate(`(() => {
+            const el = document.getElementById('lists_scroll');
+            const rows = [...document.querySelectorAll('#sub_list .sub_block')];
+            const i = ${hidden} + 3;
+            const r = rows[i].getBoundingClientRect();
+            el.scrollTop += r.top + r.height / 2 - el.getBoundingClientRect().bottom;
+            return i;
+        })()`);
+        await sleep(100);
+        await mouseClick(await session.evaluate(onSubject(half)));
+        await step('and so does one only partly in sight', `(() => {
+            const l = document.getElementById('lists_scroll').getBoundingClientRect();
+            const r = document.querySelectorAll('#sub_list .sub_block')[${half}].getBoundingClientRect();
+            const el = document.getElementById("lists_scroll"); const end = Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)) <= 1; return { open: ${listState}.open, atTop: Math.abs(r.top - l.top) <= 1 || (end && r.top > l.top) };
+        })()`, { open: String(half), atTop: true });
+        // Above the visible part, where the list has room to put it exactly
+        // at the top: the end of the scroll range cannot stand in for that.
+        await session.evaluate(`(() => {
+            const el = document.getElementById('lists_scroll');
+            el.scrollTop = el.scrollHeight;
+        })()`);
+        await sleep(100);
+        await mouseClick(await session.evaluate(onSubject(3)));
+        await step('a row above the visible part opens exactly at the top of the list', `(() => {
+            const l = document.getElementById('lists_scroll').getBoundingClientRect();
+            const r = document.querySelectorAll('#sub_list .sub_block')[3].getBoundingClientRect();
+            return { open: ${listState}.open, atTop: Math.abs(r.top - l.top) <= 1 };
+        })()`, { open: '3', atTop: true });
+    }
+    await session.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(400);
 
     // A click on a row: the place clicked stays under the pointer while the
     // row and the blocks above the list open.
@@ -4519,13 +4634,22 @@ try {
     }
     {
         // High in the list: the blocks open over where the pointer is, so the
-        // place clicked goes to the top of the list, as near as it can get.
+        // row's top edge goes to the top of the list - not the place clicked,
+        // which would carry the head out of sight.
         const top = await session.evaluate(`Math.round(document.getElementById('lists_scroll').getBoundingClientRect().top)`);
         const click = await rowClick(120, top + 30);
-        await step('where a block now covers the pointer, the place clicked is at the top of the list', `(() => {
+        await step("where a block now covers the pointer, the row's top edge is at the top of the list", `(() => {
             const p = ${underPointer(click)};
-            return { open: p.open === String(${click.i}), covered: p.pointerCovered, fromListTop: Math.abs(p.fromListTop) <= 1 };
-        })()`, { open: true, covered: true, fromListTop: true });
+            return { open: p.open === String(${click.i}), covered: p.pointerCovered, rowAtTop: Math.abs(p.fromListTop - ${click.into}) <= 1 };
+        })()`, { open: true, covered: true, rowAtTop: true });
+        // The very first row, clicked with the list at its top and nothing open.
+        await session.evaluate(`document.getElementById('preview_svg').click()`);
+        await sleep(150);
+        const first = await rowClick(0, top + 14);
+        await step('the first row clicked open has its top edge at the top of the list', `(() => {
+            const p = ${underPointer(first)};
+            return { open: p.open, rowAtTop: Math.abs(p.fromListTop - ${first.into}) <= 1 };
+        })()`, { open: String(first.i), rowAtTop: true });
     }
 
     if (errors.length) {

@@ -231,6 +231,83 @@ export function splitParts(markup) {
     }));
 }
 
+const TEXT_POSITION = ['x', 'y', 'dx', 'dy'];
+const attrRe = /([^\s=]+)\s*=\s*("[^"]*"|'[^']*')/g;
+
+/** The attributes of a tag, in the order they are written, quotes taken off. */
+function readAttrs(source) {
+    const out = [];
+    let m;
+    attrRe.lastIndex = 0;
+    while ((m = attrRe.exec(source))) out.push([m[1], m[2].slice(1, -1)]);
+    return out;
+}
+
+const plainNumber = (v) => (v !== undefined && /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/.test(v) ? Number(v) : null);
+const short = (v) => String(Math.round(v * 1000) / 1000);
+
+/**
+ * Text without tspans, which the application the files go to does not read.
+ * A tspan that only carries text on is folded into the text it is in; one that
+ * says where it starts - a new line, as editors write each line - becomes a
+ * `<text>` of its own, at that place, with the same transform. So
+ * `<text><tspan x="268.949" y="571.812">E</tspan></text>` becomes
+ * `<text x="268.949" y="571.812">E</text>`. A line given only a `dy` is put
+ * where the line before it ends up, where that is a plain number. Markup with
+ * no tspan in it is returned as it is, so a file that has none is unchanged.
+ */
+export function flattenTspans(markup) {
+    if (!/<tspan\b/i.test(markup || '')) return markup;
+    return markup.replace(/<text\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/text>/gi, (whole, attrSource, inner) => {
+        if (!/<tspan\b/i.test(inner)) return whole;
+        const attrs = readAttrs(attrSource);
+        const own = Object.fromEntries(attrs.filter(([k]) => TEXT_POSITION.includes(k)));
+        const rest = attrs.filter(([k]) => !TEXT_POSITION.includes(k));
+
+        const lines = [{ pos: own, content: '' }];
+        const line = () => lines[lines.length - 1];
+        const tokens = /<tspan\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/tspan>|([^<]+)|<[^>]*>/gi;
+        let m;
+        while ((m = tokens.exec(inner))) {
+            if (m[3] !== undefined) {
+                // Text between the tspans: what an editor indents its lines
+                // with adds nothing to a line that has nothing yet.
+                if (m[3].trim() || line().content) line().content += m[3];
+                continue;
+            }
+            if (m[1] === undefined) continue;          // a stray tag of some other kind
+            const span = Object.fromEntries(readAttrs(m[1]));
+            const text = m[2].replace(/<[^>]*>/g, '');  // a tspan inside a tspan: its text
+            if (span.x === undefined && span.y === undefined && span.dy === undefined) {
+                line().content += text;
+                continue;
+            }
+            const prev = line().pos;
+            const pos = {};
+            const px = span.x !== undefined ? span.x : prev.x;
+            if (px !== undefined) pos.x = px;
+            if (span.y !== undefined) pos.y = span.y;
+            else {
+                const y = plainNumber(prev.y);
+                const dy = plainNumber(prev.dy);
+                if (y !== null) pos.y = short(y + (dy || 0));
+                else if (prev.y !== undefined) pos.y = prev.y;
+            }
+            if (span.dx !== undefined) pos.dx = span.dx;
+            if (span.dy !== undefined) pos.dy = span.dy;
+            lines.push({ pos, content: text });
+        }
+
+        const written = lines.filter((l) => l.content.trim());
+        const kept = written.length ? written : [lines[lines.length - 1]];
+        const restAttrs = rest.map(([k, v]) => ` ${k}="${v}"`).join('');
+        return kept.map((l) => {
+            const pos = TEXT_POSITION.filter((k) => l.pos[k] !== undefined).map((k) => ` ${k}="${l.pos[k]}"`).join('');
+            return `<text${pos}${restAttrs}>${l.content.trim()}</text>`;
+        }).join('');
+    });
+}
+
 /** True for a shape element that holds text as well - a group with text in it. */
 export function holdsText(element) {
     if (!element || element.kind === 'text') return false;
@@ -307,6 +384,16 @@ function wrapTexts(markup, cls) {
     return out;
 }
 
+/**
+ * An element's markup as the file holds it: without tspans, which the
+ * application the files go to does not read - so code typed or pasted with
+ * them is written out without them too - and a group's texts in its text class.
+ */
+function elementMarkup(o) {
+    const markup = flattenTspans(o.element.markup.trim());
+    return holdsText(o.element) ? wrapTexts(markup, o.cls) : markup;
+}
+
 function elementStyles(order) {
     const written = order.filter((o) => hasMarkup(o.element));
     if (!written.length) return '';
@@ -329,7 +416,7 @@ function elementGroups(order) {
         const { x, y } = elementOffset(o.element);
         const move = x || y ? ` transform="translate(${f2(x)} ${f2(y)})"` : '';
         return `            <g class="${o.cls}"${move}>
-                ${holdsText(o.element) ? wrapTexts(o.element.markup.trim(), o.cls) : o.element.markup.trim()}
+                ${elementMarkup(o)}
             </g>
 `;
     }).join('');

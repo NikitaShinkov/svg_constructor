@@ -13,6 +13,7 @@ import {
     parsePath, normalizePath, applyMatrix, parseTransform, matMul,
     IDENTITY, isIdentity, pathBBox, shapeToPathData, writePath, num,
 } from './geometry.js';
+import { flattenTspans } from './template.js';
 
 const SHAPE_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
 const SKIP_TAGS = new Set([
@@ -556,7 +557,9 @@ function textElement(t) {
         .filter(([, v]) => v !== null && v !== undefined)
         .map(([k, v]) => ` ${k}="${escapeAttr(String(v).trim())}"`)
         .join('');
-    const markup = `<text${pos}${transform ? ` transform="${transform}"` : ''}>${textContentMarkup(el)}</text>`;
+    // No tspans: the application the files go to does not read them, so each
+    // line that says where it starts becomes a text of its own.
+    const markup = flattenTspans(`<text${pos}${transform ? ` transform="${transform}"` : ''}>${textContentMarkup(el)}</text>`);
     return makeElement('text', markup, elementStyle('text', t.paint));
 }
 

@@ -493,10 +493,12 @@ function renderHighlights() {
             hit.addEventListener('click', (e) => {
                 e.stopPropagation();
                 if (edge.justDragged) return;
-                const was = selectedIndex();
-                selectIndicator(index, key, e.shiftKey);
-                // Picking an indicator of another subject picks that subject.
-                if (selectedIndex() !== was && selectedIndex() >= 0) rowToTop(ui.subList.children[selectedIndex()]);
+                // Picking an indicator of another subject picks that subject,
+                // and its row opens where it stands.
+                const opens = selectedIndex() !== index;
+                const pick = () => selectIndicator(index, key, e.shiftKey);
+                if (opens) keepRowTop(() => ui.subList.children[index], pick);
+                else pick();
             });
             ui.hlFront.appendChild(hit);
         }
@@ -615,8 +617,7 @@ function subjectHit(box, index) {
         // With Shift, while a group is being gathered, the subject joins it as
         // something to line up on: it stays where it is, the rest move to it.
         if (e.shiftKey && state.indicators.length) { togglePick({ subject: index, anchor: true }); return; }
-        toggleSubject(index);
-        if (selectedIndex() === index) rowToTop(ui.subList.children[index]);
+        keepRowTop(() => ui.subList.children[index], () => toggleSubject(index));
     });
     return r;
 }
@@ -637,8 +638,7 @@ function elementHit(box, i) {
         if (edge.justDragged) return;
         // With Shift, while a group is being gathered, it joins the group.
         if (e.shiftKey && state.indicators.length) { togglePick({ element: i }); return; }
-        toggleElement(i);
-        if (openElement() === i) rowToTop(ui.elList.children[i]);
+        keepRowTop(() => ui.elList.children[i], () => toggleElement(i));
     });
     return r;
 }
@@ -812,7 +812,7 @@ function setHover(index, fromPreview) {
     if (state.hover === index) return;
     state.hover = index;
     paintHighlights();
-    if (fromPreview && index >= 0) centreInList(ui.subList.children[index]);
+    if (fromPreview && index >= 0 && nothingOpen()) centreInList(ui.subList.children[index]);
 }
 
 /** The same for an element, which lights its own row and its own rectangle. */
@@ -821,7 +821,17 @@ function setElHover(index, fromPreview) {
     if (state.elHover === index) return;
     state.elHover = index;
     paintHighlights();
-    if (fromPreview && index >= 0) centreInList(ui.elList.children[index]);
+    if (fromPreview && index >= 0 && nothingOpen()) centreInList(ui.elList.children[index]);
+}
+
+/**
+ * Whether every row of both lists is closed. Only then does pointing at the
+ * drawing scroll the list: once one is open, the pointer on its way across the
+ * drawing to the list passes over other subjects, and the list jumping to each
+ * of them would carry the open row away from under it.
+ */
+function nothingOpen() {
+    return !state.subjects.some((s) => s.isOpen) && !state.elements.some((e) => e.isOpen);
 }
 
 /**
@@ -837,15 +847,33 @@ function centreInList(block) {
 }
 
 /**
- * Scrolls the list so that the row stands at its top - or, for a row too near
- * the end for that, so that the list is at its bottom, which the scroll range
- * clamps it to by itself. For a row picked in the drawing, after the row and
- * the blocks above the list have opened, so it is measured as it now stands.
+ * A row picked in the drawing opens, and the blocks above the list open with
+ * it. This keeps the row's top edge where it was on the screen before: the row
+ * is measured before and after, and the list scrolled by the difference - what
+ * a click on the row itself does for the place clicked (keepUnderPointer).
+ * A row that was not wholly in sight to begin with opens at the top of the
+ * list. Where the place it had is no longer in the list - a block now covers
+ * it - the row goes to the nearest place where its head can be seen, and where
+ * the scroll range runs out it stops as near as it gets.
+ *
+ * @param {() => HTMLElement} rowAt the row, asked for before and after the
+ *   change, since rebuilding a list replaces its rows
  */
-function rowToTop(block) {
-    if (!block) return;
-    const list = ui.listScroll;
-    list.scrollTop += block.getBoundingClientRect().top - list.getBoundingClientRect().top;
+function keepRowTop(rowAt, change) {
+    const before = rowAt();
+    const box = before ? before.getBoundingClientRect() : null;
+    const top = box ? box.top : null;
+    const head = box ? box.height : 0;
+    // A row that is not wholly in sight when it is clicked has no place on
+    // the screen worth keeping: it opens at the top of the list instead.
+    const was = ui.listScroll.getBoundingClientRect();
+    const seen = box && box.top >= was.top && box.bottom <= was.bottom;
+    change();
+    const row = rowAt();
+    if (!row || top === null) return;
+    const view = ui.listScroll.getBoundingClientRect();
+    const wanted = seen ? Math.max(view.top, Math.min(view.bottom - head, top)) : view.top;
+    ui.listScroll.scrollTop += row.getBoundingClientRect().top - wanted;
 }
 
 /**
@@ -870,7 +898,14 @@ function keepUnderPointer(block, e, change, rowAfter) {
     // the pointer, or the list now ends above it, the nearest edge of the list
     // is as close as it can get.
     const view = ui.listScroll.getBoundingClientRect();
-    const wanted = Math.max(view.top, Math.min(view.bottom - 1, e.clientY));
+    // A pointer now above the list (a block covers it) puts the row's top
+    // edge on the list's, not the place clicked in it: that place is some way
+    // into the row, and lining it up would carry the row's head out of sight.
+    if (e.clientY < view.top) {
+        ui.listScroll.scrollTop += box.top - view.top;
+        return;
+    }
+    const wanted = Math.min(view.bottom - 1, e.clientY);
     ui.listScroll.scrollTop += box.top + within - wanted;
 }
 

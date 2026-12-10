@@ -97,7 +97,7 @@ Live version: `https://nikitashinkov.github.io/svg_constructor/`
 | Preview zoom | The mouse wheel over `svg_privew_block`. The maximum is what it always was, the size of the block; the minimum is 150px on the longer side. What is kept is not a size but a place in the range (`state.zoom`, 1 is the maximum), so both ends are recomputed when the window changes width and the level stays as it was. What is scaled is a `transform` on the whole `preview_stage`, so the highlight layers cannot drift off the drawing |
 | Indicator size | The slider's label is «Индикаторы Ø45». 45px to begin with, outline 3.4 - as in every file in `src_doc/examples`. KOMPAKS does not read a `scale`, so the sizes are not scaled but taken as prepared sets of paths: 6/0.5, 10/0.8, 16/1.2, 20/1.6, 24/2, 28/2.1, 32/2.4, 38/2.9, 45/3.4, 60/4.6, 82/6, 100/8 in `js/indicators.js`. The diameter is the outer one, with the outline counted in. The slider takes its list from the table's keys, and the ends of its range with it: to add a size, add a set. The number in the label holds the width of the widest of the sizes, or the bar would jump at every step of the slider. That width is **measured** (`reserveSizeWidth`, a probe off the edge of the page, because the bar is hidden until a file is loaded and cannot be measured), not written into the css: `ch` is the width of a zero without the tabular figures the label asks for, and "100" does not fit in three of those |
 | Picking a subject | A subject is selected by clicking its row, its shape, its click area or any of its indicators, and it is lit while the pointer is on any of those. Hence two hit rectangles per subject in the preview - the click area and the subject's own shape, which part company as soon as a border is moved - and the indicators answer for their subject too. **What answers the pointer must not depend on what is lit:** an area that goes inert under the cursor hands it straight back to what is underneath, and the two then take turns for as long as the pointer is there |
-| Where the list scrolls to | A subject or an element picked in the drawing - its shape, its click area, or an indicator of another subject - puts its row at the top of the list once the row and the blocks above the list have opened; a row too near the end for that leaves the list at its bottom, where the scroll range stops it (`rowToTop`). A click on a row keeps the place in the row that was clicked under the pointer while the row and the blocks open or close (`keepUnderPointer`): the row is measured before and after, and the list scrolled by the difference. Where the place cannot be there - a block above the list now covers the pointer, or the list now ends above it - it goes to the nearest edge of the list, and where the scroll range runs out it stops as near as it gets. Hovering the drawing still only centres the row |
+| Where the list scrolls to | Pointing at a subject or an element in the drawing centres its row in the list - but only while every row of both lists is closed (`nothingOpen`): with one open, the pointer on its way to the list crosses other subjects, and the list jumping to each would carry the open row away. They are still lit. A subject or an element picked in the drawing - its shape, its click area, or an indicator of another subject - opens its row with its top edge where it was on the screen before the click, once the row and the blocks above the list have opened (`keepRowTop`); where that place is now under a block, it goes to the nearest place in the list where its head shows. A row that was not wholly in sight when its subject was clicked - which a hover with another row open easily leaves it - has no place worth keeping and opens with its top edge on the top of the list. Where the scroll range runs out, either stops as near as it gets. A click on a row keeps the place in the row that was clicked under the pointer while the row and the blocks open or close (`keepUnderPointer`): the row is measured before and after, and the list scrolled by the difference. Where a block above the list now covers the pointer, the row's own top edge goes to the top of the list - the place clicked is some way into the row, and lining that up would carry the head out of sight; where the list now ends above the pointer, the place goes to the bottom edge. Where the scroll range runs out it stops as near as it gets. |
 | Click area | `click_area_settings` above the subject list, there only while a subject is selected: four fields (top, right, bottom, left), positive outwards, negative into the subject, and a `reset_button` that puts all four back to 0. This is the real `layer_sN_frame`, so the pink highlight is it; a border stops where the frame would be left thinner than 1px. The indicators do **not** follow it - they belong to the subject and stay on its own rectangle |
 | Dragging a border | A 9px grab band on screen whatever the zoom, `ns-resize`/`ew-resize` under the cursor, and the file is rebuilt as the border travels. The bands belong to any lit subject, hovered or selected, and pressing one selects that subject, so a border can be taken hold of straight away. Alt mirrors the border across the middle of the area, so both sides travel together and the centre stays put. Within 3% of the subject's own width or height, a border takes the nearest line worth landing on: its own subject's edge (where the field reads 0), every other subject's shape and click area, and the four edges of the document. The line it is on is drawn right across the document, 1px in `#FF00FB` whatever the zoom, and goes as soon as the border leaves its reach; when the line is another subject's click area, that subject lights up as though the pointer were on it. The lines are worked out once, when the border is picked up - the document grows as a border travels, and a line that moved with it would be something to chase rather than to land on - and where two fall together (a click area and the shape inside it) the click area is the one kept, because it is the one that lights up. A typed number is left as typed. A border in hand owns the pointer until it is let go: no other subject lights up as it is carried over them, and the cursor stays the resize one (`cursor: inherit !important` on everything, because the hit areas under it carry cursors of their own and say so more specifically). What is under the pointer when it is let go is asked for with `elementFromPoint`, since resting on something is not an event |
 | Indicator positions | `indicator_position_settings` under the click area block, for the selected subject: an X and a Y field per indicator, in the same three columns (old_repair over old_sost, insert, old_lock over fail). Clicking an indicator in the drawing picks it out - which shows on its pair of fields, outlined in `--accent`, and nowhere in the drawing itself - and the arrow keys then move it, 1px a press and 10 with Shift. Every indicator on show can be clicked, on any subject, selected or not; being switched off on the toolbar is the one thing that takes their hit areas away. Shift and a click gathers a group: the indicator clicked joins the ones already picked, or leaves them if it was one of them, and the arrows then move all of them at once. The subject with the say stays the first one's - that is the one the sidebar is showing - and the subjects of the others are only lit. Alt and a letter lines a group up, read by where the key sits rather than by which letter it types, since the layout may be Cyrillic: `KeyA`/`KeyD`/`KeyW`/`KeyS` put their left, right, top or bottom edges on the outermost of the group, and `KeyH`/`KeyV` put their middles on the first one picked - `KeyH` on one vertical line, `KeyV` on one horizontal. Every indicator is the same square, so lining up an edge and lining up a middle are the same move - only the line drawn afterwards differs. That line is the one the snapping uses (`hl_guide`), and it stays until the next click or arrow. The group is put down by Esc, by a click on anything that is not an indicator, or by a click on one without Shift, which starts a new group (a listener on the way in, since the drawing stops its clicks on the way out). The offsets are part of the file: they are the `x`/`y` of the `<use>`. Its `reset_button` puts the five indicators of the subject on show back in their corners, and reaches no further than that subject |
@@ -241,9 +241,19 @@ the application yet. A dynamic drawing without elements has no
   `<!-- element text -->` with the `.tN` rules, after every other class;
 * the markup is geometry only. An untransformed shape keeps its tag and its
   geometry attributes; a transformed one (its own or a group's) is baked into
-  a `<path>`, as the subjects are. A text keeps `x`/`y`/`dx`/`dy` and its
-  tspans' positions; a pure move goes into `x`/`y` unless a tspan is
-  positioned, and anything else stays as a `transform` attribute;
+  a `<path>`, as the subjects are. A text keeps `x`/`y`/`dx`/`dy`; a pure
+  move goes into `x`/`y` unless a tspan is positioned, and anything else stays
+  as a `transform` attribute;
+* **there is no `tspan` in the file**: the application the files go to does
+  not read it. `flattenTspans` (`template.js`) folds a tspan that only carries
+  text on into its text, and makes one that says where it starts - each line,
+  as editors write them - a `<text>` of its own at that place, with the same
+  transform; a line given only a `dy` is put where the line before it ends.
+  `<text><tspan x="268.949" y="571.812">E</tspan></text>` becomes
+  `<text x="268.949" y="571.812">E</text>`. Detection runs it, so the code
+  field shows the markup without them, and so does the builder, so tspans
+  typed or pasted into a row never reach the file either (the row keeps what
+  was typed until the file is opened again);
 * an element with nothing typed into it keeps its number in the list and is
   left out of the file;
 * elements belong to the drawing, so in a static file they move with the
@@ -657,12 +667,19 @@ for byte. Ctrl+Shift+G gives back `g0,g1,g2,t0,t1`, all three picked, each
 with the paint it had in the group and the circle still moved; and neither key
 lets the browser act.
 
-The list's scrolling has a section of its own, on `CC2`'s 26 subjects: a
-subject clicked in the drawing has its row at the very top of the list, and the
-last one leaves the list at its bottom; a row low in the list clicked open
-keeps the place clicked under the pointer to the pixel, and clicked closed
-again does the same; and one high in the list, where the blocks now open over
-the pointer, has the place clicked at the top edge of the list.
+The list's scrolling has a section of its own, on `CC2`'s 26 subjects, at
+1600x1100 so that the list overflows both before and after the blocks open:
+with every row closed, pointing at a subject centres its row and lights it; a
+click on it opens the row with its top edge to the pixel where it was; with
+that row open, pointing at two other subjects lights them and leaves the list
+where it is; and a row below the visible part, one only half in sight and one
+above it, clicked in the drawing, each open at the top of the list (the first
+two may stop at the end of the scroll range, the third has room and must be
+exact). Then, back at 1600x900: a row low in the list clicked open keeps the
+place clicked under the pointer to the pixel, and clicked closed again does
+the same; one high in the list, where the blocks now open over the pointer,
+has its top edge at the top edge of the list; and so does the first row,
+clicked open with nothing open before it.
 
 The two switch strips have a short section of their own at the very end: the
 label toggles, the gap between the switch and the label toggles, the switch
@@ -741,9 +758,10 @@ file has a different one: its `layer_o` carries 10 more, on its rectangles.
    `text_bg`, `bg_st`, `arrows`, several texts to a group - are not read back as
    elements, and their classes are not written. An element's paint is a
    colour, an opacity, a stroke width, solid or dashed, and a font size -
-   nothing else (no gradients, no line caps, no font family but Arial). Nested
-   tspans are flattened to their text, and a tspan's own paint or size is
-   ignored in favour of its text's.
+   nothing else (no gradients, no line caps, no font family but Arial). No
+   tspan reaches the file (section 4, Elements): a line of its own becomes a
+   text of its own, and a tspan's own paint, size or `dx` inside a line is
+   lost in favour of its text's.
 7. `upload_button` and `download_button` are strictly the same width
    (`flex: 1 1 0`). With the sidebar at 360px half the row is 145.5px, while
    "Загрузить svg-файл..." needs 149.3px at the design's 10px padding, so these

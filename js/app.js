@@ -248,7 +248,7 @@ async function load(file, handle) {
         state.indicators = [];
         state.undo = null;
         state.reversed = false;
-        ui.sort.querySelector('img').src = 'assets/icons/sort_down_icon.svg';
+        ui.sort.querySelector('img').src = iconUrl('sort_down_icon.svg');
         // A single subject is shown expanded; with several, start collapsed.
         subjects.forEach((s) => { s.isOpen = subjects.length === 1; });
 
@@ -1673,7 +1673,7 @@ function renderSubList() {
         block.dataset.index = index;
         if (subject.isOpen) block.classList.add('is_open');
 
-        const add = iconButton('add_sub_button', 'assets/icons/add_icon.svg', 12, 12, 'Добавить субъект');
+        const add = iconButton('add_sub_button', iconUrl('add_icon.svg'), 12, 12, 'Добавить субъект');
         add.addEventListener('click', (e) => { e.stopPropagation(); addSubject(index); });
 
         const num = document.createElement('div');
@@ -1689,7 +1689,7 @@ function renderSubList() {
         // delete button at all.
         let del = null;
         if (state.subjects.length > 1) {
-            del = iconButton('delete_sub_button', 'assets/icons/delete_icon.svg', 11, 12, 'Удалить субъект');
+            del = iconButton('delete_sub_button', iconUrl('delete_icon.svg'), 11, 12, 'Удалить субъект');
             del.addEventListener('click', (e) => { e.stopPropagation(); removeSubject(index); });
         }
 
@@ -1739,7 +1739,7 @@ function renderElList() {
         block.dataset.kind = element.kind;
         if (element.isOpen) block.classList.add('is_open');
 
-        const add = iconButton('add_sub_button', 'assets/icons/add_icon.svg', 12, 12, 'Добавить элемент');
+        const add = iconButton('add_sub_button', iconUrl('add_icon.svg'), 12, 12, 'Добавить элемент');
         add.addEventListener('click', (e) => { e.stopPropagation(); addElement(index); });
 
         const num = document.createElement('div');
@@ -1750,7 +1750,7 @@ function renderElList() {
         fields.className = 'text_fields_block';
         fields.appendChild(elementField(element, index));
 
-        const del = iconButton('delete_sub_button', 'assets/icons/delete_icon.svg', 11, 12, 'Удалить элемент');
+        const del = iconButton('delete_sub_button', iconUrl('delete_icon.svg'), 11, 12, 'Удалить элемент');
         del.addEventListener('click', (e) => { e.stopPropagation(); removeElement(index); });
 
         block.addEventListener('click', (e) => {
@@ -2624,6 +2624,16 @@ function commitElementOrder() {
     renderElList();
 }
 
+/**
+ * Where an icon is served from. The single-file build (tools/build-single.mjs)
+ * carries every icon in window.SVGC_ICONS, there being no folder next to it;
+ * everywhere else it is the file in assets/icons. Every icon path in the code
+ * goes through here, or the single file shows a broken image.
+ */
+function iconUrl(name) {
+    return (window.SVGC_ICONS && window.SVGC_ICONS[name]) || `assets/icons/${name}`;
+}
+
 function iconButton(className, src, w, h, title) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -2722,7 +2732,7 @@ ui.sort.addEventListener('click', () => {
     state.indicators = [];
     state.undo = null;
     ui.sort.querySelector('img').src =
-        `assets/icons/sort_${state.reversed ? 'up' : 'down'}_icon.svg`;
+        iconUrl(`sort_${state.reversed ? 'up' : 'down'}_icon.svg`);
     rebuild();
     renderSubList();
 });
@@ -3084,7 +3094,7 @@ function paintAlign() {
         const key = button.id.replace('align_', '');
         const variant = key === 'center' ? 'center' : state.align[key];
         button.dataset.align = variant;
-        button.querySelector('img').src = `assets/icons/aligh_icon_${variant}.svg`;
+        button.querySelector('img').src = iconUrl(`aligh_icon_${variant}.svg`);
         const on = variant === state.align.saved;
         button.classList.toggle('is_on', on);
         button.setAttribute('aria-pressed', String(on));

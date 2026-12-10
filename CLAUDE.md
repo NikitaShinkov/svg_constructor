@@ -46,9 +46,12 @@ js/restore.js         reads a file this app wrote back into subjects + params
 js/template.js        builds the output svg from the KOMPAKS template
 js/indicators.js      12 indicator sets (6..100 px), embedded from src_doc/indicators
 js/app.js             the wiring: load -> parse -> build -> preview -> export
-assets/icons/         icons, copied from design/icons
+assets/icons/         icons, copied from design/icons (favicon.svg included)
+assets/fonts/         Inter 400, Latin and Cyrillic woff2, for the one-file build
 server.mjs            local static server: node server.mjs [port]
 start.cmd             Windows launcher: server + browser in one click
+tools/build-single.mjs  the whole app as one file: dist/svg-constructor.html
+test/single.mjs       that file opened from the disk, offline, in headless Chrome
 test/fixtures/        drafts made for the tests (elements_ai_draft.svg: subjects plus elements)
 test/golden.mjs       the template against the references (Node, no browser)
 test/e2e.mjs          the real app in headless Chrome over the DevTools protocol
@@ -75,6 +78,29 @@ minimized window that waits for the port to start listening and then closes.
 Ctrl+C or closing the window stops the server. That helper window has to be
 started through `cmd /c`: `start "" file.cmd` runs the batch under `cmd /K`, so
 the window would hang around after the browser opens.
+
+**One file to hand to someone:** `node tools/build-single.mjs` writes
+`dist/svg-constructor.html` (about 430 KB, `dist/` is not committed). Opening
+it is running the application, on any OS, with no server, Node or network. The
+server is only there because a module script that loads another file is refused
+from `file://`; the build takes that away by putting everything inside:
+
+* each module in `js/` becomes `const __m_name = (() => { ...; return {exports}; })()`,
+  its imports `const { a, b } = __m_other;`, in import order, all in one inline
+  `<script type="module">` (nothing to fetch, so `file://` runs it);
+* `css/styles.css` becomes a `<style>`, and the Google Fonts links an
+  `@font-face` with `assets/fonts/*.woff2` inside it;
+* every icon becomes a `data:` URL - in the markup in place, and for the ones the
+  script sets, through `iconUrl()` in `app.js`, which reads
+  `window.SVGC_ICONS` when the build has put it there and `assets/icons/`
+  otherwise.
+
+Every replacement in `index.html` is checked, and the build stops rather than
+writing a file that would break: an import or export it does not understand,
+a link it cannot find, a `url()` in the css, a `<script` inside the script, or a
+path to `assets/` or `js/` still in the page. `showSaveFilePicker` works from
+`file://` in Chrome and Edge (it is a secure context), so saving next to the
+source is unchanged.
 
 Repository: `https://github.com/NikitaShinkov/svg_constructor`
 Live version: `https://nikitashinkov.github.io/svg_constructor/`
@@ -497,7 +523,17 @@ frames were edited by hand - is the only one that comes back with any.
 node test/golden.mjs            # the template against the references, no browser
 node server.mjs 8080 &
 node test/e2e.mjs 8080          # the real app in headless Chrome
+node tools/build-single.mjs
+node test/single.mjs            # the one-file build, from the disk, offline
 ```
+
+`test/single.mjs` opens `dist/svg-constructor.html` by its `file://` URL with
+the network emulated offline and checks that the application starts, that a
+fixture loads into both lists and the preview, that every `<img>` is drawn -
+after the sort button and an alignment button have swapped theirs, since those
+come through `iconUrl` - that both Inter subsets are loaded, that
+`showSaveFilePicker` is there in a secure context, that the favicon is in the
+file, and that not one request left the page.
 
 `test/e2e.mjs` drives the page over the DevTools protocol: it loads files
 through the real file input and checks both the layout (sidebar width, colours,
@@ -874,3 +910,12 @@ file has a different one: its `layer_o` carries 10 more, on its rectangles.
   computed analytically in `js/geometry.js`, which works in Node too.
 * Do not add validation of what is typed, or error highlighting - the user asked
   for neither.
+* Do not write an icon path into the script as a literal: every one goes
+  through `iconUrl()` (`app.js`), or the one-file build shows a broken image
+  where the script sets it. The markup's own `src="assets/icons/..."` are fine -
+  the build replaces those itself.
+* Do not use more of the module syntax than plain named imports and exports
+  (`import { a, b } from './x.js'`, `export function|const|let|class name`) -
+  no `as`, no default, no `export { }`, no `import()`, no `import.meta`, no
+  cycle. `tools/build-single.mjs` bundles exactly that without a dependency,
+  and stops on anything else.

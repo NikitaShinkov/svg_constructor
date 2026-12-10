@@ -158,6 +158,25 @@ The application opens at `http://localhost:8080/`. `index.html` sits in the root
 of the repository, so the same set of files is published through GitHub Pages
 unchanged.
 
+## One file to hand to someone
+
+```
+node tools/build-single.mjs
+```
+
+writes `dist/svg-constructor.html`: the whole application in one file of about
+430 KB - the scripts, the styles, the icons and the Inter font all inside it.
+That file is all anyone needs. Opening it (a double-click is enough, on
+Windows, macOS or Linux) runs the application in the browser: no server, no
+Node, no installation, no internet. It can be kept anywhere - on the desktop,
+say - and it saves the way the application always does: next to the source in
+Chrome and Edge, to the downloads folder elsewhere.
+
+Build it again after a change to the application; `dist/` is not kept in the
+repository. `node test/single.mjs` opens the built file from the disk with the
+network switched off and checks that it starts, reads a drawing, draws every
+icon in its own font and can save.
+
 ## Saving the file
 
 In Chrome and Edge the application uses the File System Access API: a reference
@@ -222,6 +241,8 @@ order of the subjects.
 node test/golden.mjs                     # the template against src_doc/examples
 node server.mjs 8099 &                   # needed for the check below
 node test/e2e.mjs 8099                   # the real app in headless Chrome
+node tools/build-single.mjs              # the one-file build...
+node test/single.mjs                     # ...opened from the disk, offline
 ```
 
 `test/e2e.mjs` drives the real page over the DevTools protocol: it loads files
